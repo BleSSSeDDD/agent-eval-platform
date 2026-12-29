@@ -1,0 +1,371 @@
+import {html, percent} from './ui.mjs';
+
+const label = vote => vote == null ? 'No vote' : vote ? 'Correct' : 'Incorrect';
+const author = r => html`<bdi>${r.reviewer}</bdi>${r.local ? html` <small>local</small>` : ''}`;
+const date = value => new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'});
+const filters = [
+  ['all','All cases'], ['pending','Awaiting my vote'],
+  ['unreviewed','Unreviewed'], ['disagreements','Disagreements']
+];
+
+function progress({counts:c, pairs}, open) {
+  return html`<section class="panel" aria-label="Run progress">
+    <dl class="stats review-stats">
+      <div><dt>Reviewed</dt><dd>${c.reviewed} / ${c.eligible}</dd></div>
+      <div><dt>My votes</dt><dd>${c.mine ?? '—'}</dd></div>
+      <div><dt>Disagreements</dt><dd>${c.disagreements}</dd></div>
+      <div><dt>Unanimous</dt><dd>${c.unanimous} / ${c.overlap}</dd></div>
+    </dl>
+    <details class="note review-agreement" ${open ? 'open' : ''}>
+      <summary>Reviewer agreement ${c.overlap ? '· ' + percent(c.unanimous / c.overlap) : ''}</summary>
+      <p>Unanimity counts cases with at least two votes across this run.
+        Each pair is compared only on cases both reviewers rated.
+        A dash means Cohen’s κ is undefined because both always chose the same label.</p>
+      ${pairs.length ? html`<div class="scroll"><table aria-label="Pairwise agreement">
+        <thead><tr><th>Reviewer A</th><th>Reviewer B</th><th>Agree / shared</th>
+          <th>Agreement</th><th>Cohen’s κ</th></tr></thead>
+        <tbody>${pairs.map(p => html`<tr><td>${author(p.left)}</td><td>${author(p.right)}</td>
+          <td>${p.agreed} / ${p.shared}</td><td>${percent(p.agreement)}</td>
+          <td>${p.kappa == null ? '—' : p.kappa.toFixed(3)}</td></tr>`)}</tbody>
+      </table></div>` : html`<p>No pair has rated the same case yet.</p>`}
+    </details>
+  </section>`;
+}
+
+function queue({matched, items, selected, offset, limit, reviewer, counts}, q) {
+  return html`<aside aria-label="Case queue">
+    <div class="review-query">
+      <label class="field">Queue filter<select name="filter">
+        ${filters.map(([id,text]) => html`<option value="${id}"
+          ${id === 'pending' && !reviewer ? 'disabled' : ''}>${text}</option>`)}
+      </select></label>
+      <form role="search"><input aria-label="Search case IDs" type="search" name="q"
+        maxlength="96" placeholder="Search case IDs" value="${q}"><button class="btn">Find</button></form>
+      ${counts.excluded ? html`<small>Excluded model errors · ${counts.excluded}</small>` : ''}
+    </div>
+    <div class="row review-pages">
+      <small>${matched ? (offset + 1) + '–' + (offset + items.length) + ' of ' + matched : '0 cases'}</small>
+      ${matched > limit ? html`<div class="tools">
+        <button class="btn" aria-label="Previous page" data-offset="${offset-limit}" ${offset ? '' : 'disabled'}>←</button>
+        <button class="btn" aria-label="Next page" data-offset="${offset+limit}" ${offset+limit < matched ? '' : 'disabled'}>→</button>
+      </div>` : ''}
+    </div>
+    <div class="review-list">${items.map(row => {
+      const votes = row.correct + row.incorrect;
+      const split = row.correct && row.incorrect;
+      return html`<button data-case="${row.id}" aria-pressed="${row.id === selected.id}">
+        <span class="mono">${row.id}</span>
+        <span class="badge ${split ? 'review-split' : ''}">${split ? 'Split' :
+          row.mine ? 'Voted' : votes ? votes + (votes === 1 ? ' vote' : ' votes') : 'New'}</span>
+      </button>`;
+    })}</div>
+  </aside>`;
+}
+
+function decision(reviewer, mine, role) {
+  if (role === 'viewer') return html`<p class="muted">View only · Reviewers can add votes and comments.</p>`;
+  if (!reviewer) return html`<p class="muted">Choose a local reviewer above to add your vote or comment.</p>`;
+  return html`<form class="review-vote" aria-label="Your review">
+    <fieldset><legend>Your vote · ${author(reviewer)}</legend>
+      <div class="tools">${[true,false,null].map(value => html`
+        <label><input type="radio" name="vote" value="${String(value)}"
+          ${(mine?.human_ok ?? null) === value ? 'checked' : ''}>${label(value)}</label>`)}
+      </div>
+    </fieldset>
+    <label class="field">Comment
+      <textarea name="comment" rows="3" maxlength="4000" placeholder="Explain your decision or flag an issue"></textarea>
+    </label>
+    <div class="tools"><button class="btn primary" disabled>Save review</button>
+      <small>${mine ? 'Last saved ' + date(mine.updated_at) : 'Votes and comments are visible to other reviewers.'}</small>
+    </div>
+    <p role="alert" class="error"></p>
+  </form>`;
+}
+
+function verdicts({reviews,human_ok}, {correct,incorrect}, role, open) {
+  const votes = reviews.filter(r => r.human_ok != null || r.comment);
+  const majority = Math.max(correct,incorrect) >= 2 && correct !== incorrect;
+  const outcome = correct > incorrect;
+  const canPublish = ['admin','editor'].includes(role);
+  return html`<section class="review-shared stack" aria-label="Shared label">
+    <details class="review-notes" ${open ? 'open' : ''}>
+      <summary>Reviews (${votes.length}) · ${correct} correct · ${incorrect} incorrect</summary>
+      ${votes.map(r => html`<article>
+        <div class="row"><strong>${author(r)}</strong>
+          <span class="badge ${r.human_ok == null ? '' : r.human_ok ? 'green' : 'red'}">${label(r.human_ok)}</span></div>
+        <small>${date(r.updated_at)}</small>
+        ${r.comment ? html`<p dir="auto">${r.comment}</p>` : ''}
+      </article>`)}
+    </details>
+    <div><div class="row"><strong>Shared report label</strong>
+      <span class="badge">${human_ok == null ? 'Unlabelled' : label(human_ok)}</span></div>
+      <p class="muted">Only the shared label affects calibration and the run export.
+        Personal votes never change it automatically.</p>
+    </div>
+    ${!majority ? html`<p class="muted">${correct && correct === incorrect ?
+      'Votes are tied. The shared label stays unchanged.' :
+      'Publishing requires a majority with at least two matching votes.'}</p>` :
+      outcome === human_ok ? html`<p class="muted">The shared label matches the majority.</p>` :
+      canPublish ? html`<div><button class="btn" data-publish>Publish majority · ${label(outcome)}</button></div>` :
+      html`<p class="muted">An editor or admin can publish the majority vote.</p>`}
+    <p class="error" role="alert"></p>
+  </section>`;
+}
+
+function detail(run, page, role, notesOpen) {
+  const {selected:s, items, counts, matched, offset, limit, reviewer} = page;
+  if (!s) return html`<div class="empty"><h2>${counts.eligible ? 'No matching cases' : 'No predictions to review'}</h2>
+    ${counts.eligible ? html`<p>Try a different filter or search.</p>
+      <button class="btn" data-clear>Show all cases</button>` :
+      html`<p>All predictions in this run failed. Inspect the run for errors.</p>`}</div>`;
+  const index = items.findIndex(row => row.id === s.id);
+  const mine = s.reviews.find(r => r.mine);
+  return html`<section class="padded stack review-detail" aria-label="Selected case">
+    <div class="row"><h2 tabindex="-1">${s.id}</h2><div class="tools">
+      <span class="muted">${offset+index+1} of ${matched}</span>
+      <button class="btn" data-case="${items[index+1]?.id}" data-next="${offset+limit}"
+        ${offset+index+1 >= matched ? 'disabled' : ''}>Next case →</button>
+    </div></div>
+    <div class="review-evidence"><h3>Input</h3><pre>${s.input}</pre>
+      <div class="split"><div><h3>Expected · ${s.match}</h3><pre>${s.expected}</pre></div>
+        <div><h3>Agent output</h3><pre>${s.output}</pre></div></div>
+    </div>
+    <div class="row"><small>Tool calls · ${s.calls}${s.expected_calls == null ? '' : ' · ' + s.expected_calls + ' expected'}</small>
+      <a href="#traces?run=${run}&case=${s.id}">Inspect trace ↗</a></div>
+    ${decision(reviewer, mine, role)}
+    ${verdicts(s, items[index], role, notesOpen)}
+  </section>`;
+}
+
+const aliasKey = 'agent-eval.review.alias';
+function lastAlias() {
+  try { return sessionStorage.getItem(aliasKey) || ''; }
+  catch { return ''; }
+}
+
+export async function mount(root, {api, params, go, signal, notify, config}) {
+  const runs = await api('runs');
+  if (signal.aborted) return;
+  const run = params.has('run') ? runs.find(r => r.id === params.get('run')) : runs[0];
+  if (!run) {
+    root.innerHTML = html`<div class="title-row"><h1>Review queue</h1></div>
+      <section class="panel empty"><h2>${runs.length ? 'Run unavailable' : 'No runs yet'}</h2>
+        <p>${runs.length ? 'Choose another run to review.' : 'Run an evaluation to start reviewing predictions.'}</p>
+        <a class="btn primary" href="${runs.length ? '#review' : '#jobs'}">${runs.length ? 'Choose a run' : 'Open runs & jobs'}</a>
+      </section>`;
+    return;
+  }
+  const role = config.role || 'admin';
+  const endpoint = 'review/' + encodeURIComponent(run.id);
+  const $ = selector => root.querySelector(selector);
+  const alias = config.user ? '' : lastAlias();
+  const filter = filters.some(([id]) => id === params.get('filter')) ? params.get('filter') : 'all';
+  const initial = {
+    alias, filter:filter === 'pending' && !alias && !config.user ? 'all' : filter,
+    q:(params.get('q') || '').slice(0,96), offset:0, focus:params.get('case')
+  };
+  let busy = false, dirty = false, state, page;
+
+  async function load(next) {
+    const query = new URLSearchParams({filter:next.filter, q:next.q, offset:next.offset});
+    if (next.alias) query.set('reviewer',next.alias);
+    if (next.focus) query.set('focus',next.focus);
+    const data = await api(endpoint + '?' + query);
+    if (signal.aborted) return;
+    const focus = data.selected?.id;
+    const same = focus && focus === page?.selected?.id;
+    const notesOpen = same && $('.review-notes')?.open;
+    const pairsOpen = $('.review-agreement')?.open;
+    const scroll = $('.review-list')?.scrollTop || 0;
+    state = {...next, offset:data.offset, focus};
+    page = data;
+    dirty = false;
+    const link = new URLSearchParams({run:run.id});
+    if (state.filter !== 'all') link.set('filter',state.filter);
+    if (state.q) link.set('q',state.q);
+    if (focus) link.set('case',focus);
+    history.replaceState(history.state,'','#review?' + link);
+    if (state.alias) {
+      try { sessionStorage.setItem(aliasKey,state.alias); }
+      catch { /* Alias selection also works without storage. */ }
+    }
+    root.innerHTML = html`<div class="title-row"><h1>Review queue</h1>
+      <div class="tools"><button class="btn" data-refresh>Refresh</button>
+        <a href="./#runs/${run.id}${focus ? '?case=' + focus : ''}">Open report ↗</a></div>
+      </div>
+      <div class="stack">
+        <section class="panel padded review-controls" aria-label="Review settings">
+          <label class="field">Run<select name="run">
+            ${runs.map(r => html`<option value="${r.id}">${r.version} · ${r.id.slice(0,8)} · ${date(r.created_at)}</option>`)}
+          </select></label>
+          ${config.user ? html`<div>Signed in as <strong>${config.user}</strong></div>` :
+            html`<form class="review-alias">
+              <label class="field">Local reviewer<input name="alias" maxlength="64" required
+                autocomplete="off" placeholder="Enter your alias" value="${state.alias}"></label>
+              <button class="btn ${state.alias ? '' : 'primary'}">Use alias</button>
+            </form>`}
+          ${config.user ? '' : html`<small>Local aliases are shared on this server. Anyone using an alias can edit its reviews.</small>`}
+        </section>
+        <p class="error review-error" role="alert"></p>
+        ${progress(data,pairsOpen)}
+        <div class="panel review-layout">${queue(page,state.q)}${detail(run.id,page,role,notesOpen)}</div>
+      </div>`;
+    wire();
+    const list = $('.review-list');
+    const selected = $('[aria-pressed=true]');
+    list.scrollTop = scroll;
+    if (selected) {
+      const top = selected.offsetTop;
+      if (top < list.scrollTop || top + selected.offsetHeight > list.scrollTop + list.clientHeight) {
+        list.scrollTop = top - list.clientHeight / 2 + selected.offsetHeight / 2;
+      }
+    }
+  }
+
+  const discard = () => !dirty || confirm('Discard your unsaved vote or comment?');
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link || !dirty || event.defaultPrevented || event.button || event.metaKey ||
+        event.ctrlKey || event.shiftKey || event.altKey || link.target || link.download) return;
+    if (!discard()) event.preventDefault();
+    else dirty = false;
+  }, {capture:true, signal});
+  // Hash navigation keeps the document alive, so beforeunload alone misses it.
+  window.addEventListener('hashchange', event => {
+    if (discard()) return;
+    event.stopImmediatePropagation();
+    history.replaceState(history.state, '', event.oldURL);
+  }, {capture:true, signal});
+  window.addEventListener('beforeunload', event => {
+    if (!dirty || document.documentElement.hasAttribute('data-session-ended')) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }, {signal});
+
+  async function change(changes, write, error = $('.review-error')) {
+    if (busy || (!write && !discard())) return;
+    busy = root.inert = true;
+    root.setAttribute('aria-busy','true');
+    error.textContent = '';
+    let saved = false;
+    const priorCase = state.focus;
+    try {
+      if (write) {
+        await write();
+        if (signal.aborted) return;
+        saved = true;
+        dirty = false;
+      }
+      await load({...state,...changes});
+      if (!signal.aborted && state.focus && priorCase !== state.focus) {
+        const title = $('.review-detail h2');
+        if (title.getBoundingClientRect().top < 0 || title.getBoundingClientRect().bottom > innerHeight) {
+          title.scrollIntoView({block:'start'});
+        }
+      }
+    } catch (issue) {
+      if (!signal.aborted) {
+        error.textContent = (saved ? 'Saved. Refresh to see the latest reviews. ' : '') + issue.message;
+        error.scrollIntoView({block:'nearest'});
+        if (saved) {
+          if ($('.review-vote')) $('.review-vote').inert = true;
+          if ($('[data-publish]')) $('[data-publish]').disabled = true;
+        }
+      }
+    } finally {
+      busy = root.inert = false;
+      root.removeAttribute('aria-busy');
+    }
+  }
+
+  function wire() {
+    const runSelect = $('[name=run]'), filter = $('[name=filter]');
+    runSelect.value = run.id;
+    runSelect.onchange = () => {
+      if (discard()) {
+        dirty = false;
+        go('review',{run:runSelect.value});
+      }
+      else runSelect.value = run.id;
+    };
+    $('[data-refresh]').onclick = () => change({});
+    if ($('.review-alias')) {
+      const input = $('[name=alias]');
+      input.oninput = () => {
+        input.setCustomValidity('');
+        const pending = input.value.trim() !== state.alias;
+        $('.review-alias button').disabled = !pending;
+        if ($('.review-vote')) $('.review-vote').inert = pending;
+      };
+      input.oninput();
+      $('.review-alias').onsubmit = event => {
+        event.preventDefault();
+        const alias = input.value.trim();
+        if (alias) change({alias});
+        else {
+          input.setCustomValidity('Enter a reviewer alias.');
+          input.reportValidity();
+        }
+      };
+    }
+    filter.value = state.filter;
+    filter.onchange = () => {
+      const next = filter.value;
+      filter.value = state.filter;
+      change({filter:next,focus:null,offset:0});
+    };
+    $('[role=search]').onsubmit = event => {
+      event.preventDefault();
+      change({q:$('[name=q]').value.trim(),focus:null,offset:0});
+    };
+    for (const button of root.querySelectorAll('[data-offset]')) {
+      button.onclick = () => change({offset:button.dataset.offset,focus:null});
+    }
+    for (const button of root.querySelectorAll('[data-case]')) {
+      button.onclick = () => change(button.dataset.case ?
+        {focus:button.dataset.case} : {focus:null,offset:button.dataset.next});
+    }
+    if ($('[data-clear]')) $('[data-clear]').onclick = () => change({filter:'all',q:'',offset:0});
+    if (!page.selected) return;
+    const {id, reviews, human_ok:previous} = page.selected;
+    const {correct,incorrect} = page.items.find(row => row.id === id);
+    const mine = reviews.find(r => r.mine);
+    const form = $('.review-vote');
+    const publish = $('[data-publish]');
+    const path = endpoint + '/' + encodeURIComponent(id);
+    if (form) {
+      const {vote, comment} = form.elements;
+      comment.value = mine?.comment || '';
+      form.oninput = () => {
+        dirty = vote.value !== String(mine?.human_ok ?? null) || comment.value.trim() !== (mine?.comment || '');
+        form.querySelector('button').disabled = !dirty;
+        if (publish) publish.disabled = dirty;
+      };
+      form.onsubmit = event => {
+        event.preventDefault();
+        if (!dirty) return;
+        const body = {
+          reviewer:state.alias || null, revision:mine?.revision ?? 0,
+          human_ok:vote.value === 'null' ? null : vote.value === 'true',
+          comment:comment.value
+        };
+        change({},async () => {
+          await api(path,{method:'PUT',body});
+          if (!signal.aborted) notify('Review saved · ' + id);
+        },form.querySelector('[role=alert]'));
+      };
+    }
+    if (publish) publish.onclick = () => {
+      if (previous != null && !confirm('Replace the shared report label with ' + label(correct > incorrect) + '?')) return;
+      change({},async () => {
+        await api(path + '/publish',{body:{correct,incorrect,previous}});
+        if (!signal.aborted) notify('Shared report label updated · ' + id);
+      },$('.review-shared [role=alert]'));
+    };
+  }
+
+  await load(initial);
+  if (!signal.aborted && initial.focus && initial.focus !== state.focus) {
+    $('.review-error').textContent = 'Requested case unavailable in this queue. Check the filter or open the run report.';
+  }
+}
