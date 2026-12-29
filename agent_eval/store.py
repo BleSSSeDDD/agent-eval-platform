@@ -130,7 +130,7 @@ class Store:
             raise LookupError("dataset not found")
         return Dataset.model_validate_json(row[0])
 
-    def save(self, report: Report, *, if_absent=False):
+    def save(self, report: Report, *, if_absent=False, on_insert=None):
         summary = report.model_dump_json(include=set(Summary.model_fields))
         with self.session() as execute:
             inserted = execute(
@@ -160,6 +160,8 @@ class Store:
                     raise ValueError("run ID conflicts with existing history")
                 return
             pages.index_report(execute, report)
+            if on_insert is not None:
+                on_insert(execute)
             for item in report.results:
                 if item.human_ok is not None:
                     execute(
