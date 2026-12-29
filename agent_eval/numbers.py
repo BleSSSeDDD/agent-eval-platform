@@ -2,7 +2,7 @@
 
 import json
 import math
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 
 def _number(text: str):
@@ -18,6 +18,24 @@ def _number(text: str):
     return value
 
 
+def _unique_keys(pairs):
+    seen = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError("Duplicate JSON object key")
+        seen.add(key)
+
+
 def checked_json(data: bytes | bytearray):
-    json.loads(data, parse_float=_number, parse_constant=_number)
+    try:
+        json.loads(
+            data,
+            parse_float=_number,
+            parse_constant=_number,
+            object_pairs_hook=_unique_keys,
+        )
+    except InvalidOperation:
+        raise ValueError("JSON number exceeds supported precision") from None
+    except RecursionError:
+        raise ValueError("JSON nesting exceeds allowed limits") from None
     return data

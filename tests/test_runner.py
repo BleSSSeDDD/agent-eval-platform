@@ -234,10 +234,13 @@ def test_output_cannot_replace_storage_or_registry(tmp_path, monkeypatch):
 
     protected = tmp_path / "protected"
     protected.write_text("unchanged")
-    for name in ("EVAL_SQLITE", "EVAL_RUNNERS_FILE"):
+    for name in ("EVAL_SQLITE", "EVAL_RUNNERS_FILE", "EVAL_USERS_FILE"):
         monkeypatch.setenv(name, str(protected))
         assert main(["run", "--runner", "demo-v2", "--report", str(protected)]) == 2
         assert protected.read_text() == "unchanged"
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        project = str(protected) + "." + "a" * 32 + ".sqlite3" + suffix
+        assert main(["run", "--runner", "demo-v2", "--report", project]) == 2
 
 
 def test_sdk_refuses_unsafe_floats():

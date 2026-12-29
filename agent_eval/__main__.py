@@ -1,7 +1,6 @@
 import argparse
 import asyncio
 import importlib
-import os
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -13,6 +12,7 @@ from .core import comparable, evaluate
 from .integrations import Ollama, try_export, validate_export
 from .models import DatasetInput, Prediction, Report, RunInput
 from .numbers import checked_json
+from .paths import protected
 from .runner import resolve
 from .sdk import python_runner
 from .store import Store, builtins, identify, read_cases
@@ -77,17 +77,11 @@ def local_agent(target: str):
 
 
 def run(args) -> Report:
-    database = os.getenv("EVAL_SQLITE", "agent-eval.sqlite3")
-    protected = [Path(database + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
-    protected.extend(
-        Path(os.environ[k])
-        for k in ("EVAL_RUNNERS_FILE", "EVAL_WORKSPACE_FILE", "EVAL_METRICS_FILE")
-        if os.getenv(k)
-    )
-    paths = [args.baseline, args.dataset, args.predictions, *protected]
-    if args.report and args.report.resolve() in {
-        path.resolve() for path in paths if path
-    }:
+    paths = [args.baseline, args.dataset, args.predictions]
+    if args.report and (
+        protected(args.report)
+        or args.report.resolve() in {path.resolve() for path in paths if path}
+    ):
         raise ValueError("use a separate output file for the report")
     export = validate_export()
     catalog = builtins()

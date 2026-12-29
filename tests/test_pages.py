@@ -90,7 +90,13 @@ def test_upgrade_prior_db_in_place(client):
 
 
 @pytest.mark.parametrize(
-    "number", ["9007199254740993.0", "1e-1000", "0.123456789012345678"]
+    "number",
+    [
+        "9007199254740993.0",
+        "1e-1000",
+        "0.123456789012345678",
+        "1e-9999999999999999999999",
+    ],
 )
 def test_input_rejects_rounded_floats(client, number):
     response = client.post(
@@ -102,6 +108,18 @@ def test_input_rejects_rounded_floats(client, number):
     )
     assert response.status_code == 422
     assert "precision" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("kind", ["application/json", "application/problem+JSON"])
+def test_ambiguous_policy_limits_are_rejected(client, kind):
+    body = b'{"name":"gate","limits":{"min_pass":1,"min_pass":0}}'
+    response = client.post(
+        "/api/quality/policies",
+        content=body,
+        headers={"content-type": kind},
+    )
+    assert response.status_code == 422
+    assert "Duplicate JSON" in response.text
 
 
 def test_page_labels_and_total_share_one_snapshot(client, monkeypatch):

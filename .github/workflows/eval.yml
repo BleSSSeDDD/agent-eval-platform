@@ -22,11 +22,26 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read recorded predictions at the PR base commit
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base-fixture
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /data/internhub.json
+            /data/current.json
+            /.github/quality.json
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements-dev.txt -r requirements-integrations.txt
+        id: dependencies
       - run: ruff check agent_eval tests
       - run: python -m pytest -q
         env:
@@ -37,6 +52,25 @@ jobs:
           python -m agent_eval run --version v1 --min-pass 0 --report reports/v1.json
           python -m agent_eval run --version v2 --baseline reports/v1.json --report reports/v2.json >> "$GITHUB_STEP_SUMMARY"
           python -m agent_eval run --dataset data/internhub.json --predictions data/internhub.predictions.json --report reports/internhub.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare recorded Qwen outputs with the PR base
+        if: "!cancelled() && github.event_name == 'pull_request' && steps.dependencies.outcome == 'success'"
+        run: |
+          mkdir -p reports
+          # Score both snapshots with the same evaluator. Keep failed runs
+          # for the gate, but stop on invalid input (exit 2).
+          for side in base candidate; do
+            source=data
+            if [ "$side" = base ]; then source=base-fixture/data; fi
+            python -m agent_eval run --version "$side" --min-pass 0 \
+              --dataset "$source/internhub.json" --predictions "$source/current.json" \
+              --report "reports/$side.json" || test "$?" -eq 1
+          done
+          # Bootstrap the first PR, then enforce the base branch policy.
+          policy=base-fixture/.github/quality.json
+          if [ ! -f "$policy" ]; then policy=.github/quality.json; fi
+          python -m agent_eval.quality --candidate reports/candidate.json \
+            --baseline reports/base.json --policy "$policy" \
+            --json reports/quality.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
