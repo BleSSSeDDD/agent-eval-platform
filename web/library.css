@@ -1,0 +1,17 @@
+.library .muted, .library small { overflow-wrap: anywhere; }
+.library #privacy { margin: 12px 0 16px; }
+.library form {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.library #feedback { min-height: 20px; margin-top: 6px; font-size: 13px; }
+.library #snapshots { max-height: 42vh; overflow-y: auto; }
+.library #snapshots .row { padding: 12px 3px; border-top: 1px solid var(--line); }
+.library #snapshots .row > :first-child { min-width: 0; flex: 1 1 190px; overflow-wrap: anywhere; }
+.library small { display: block; margin-top: 3px; }
+.library [data-delete] { color: var(--red); }
+.library[aria-busy] form, .library[aria-busy] #snapshots { opacity: .7; pointer-events: none; }
+@media (max-width: 480px) {
+  .library form { grid-template-columns: 1fr; }
+}

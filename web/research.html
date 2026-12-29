@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Sessions · Agent Eval</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./research.css">
+  <link rel="stylesheet" href="./library.css">
+  <script type="module" src="./research.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container">
+      <a class="brand" href="./#runs"><img src="./mark.svg" alt="" width="32" height="32">Agent Eval</a>
+      <nav class="nav" aria-label="Workspace">
+        <a href="./#runs">Runs</a>
+        <a href="./#datasets">Datasets</a>
+        <a href="./research.html" class="active" aria-current="page">Sessions</a>
+      </nav>
+      <div class="tools"><span class="status">Browser only</span></div>
+    </div>
+  </header>
+  <main class="container">
+    <div class="title-row">
+      <div><h1>Session explorer</h1><p class="muted" id="source"></p></div>
+      <div class="tools">
+        <button class="btn" id="library">Library</button>
+        <button class="btn" id="reset">Load sample</button>
+        <button class="btn" id="jsonl">JSONL</button>
+        <button class="btn" id="csv">Metrics CSV</button>
+        <button class="btn primary" id="upload">Import sessions</button>
+        <input hidden type="file" id="file" accept=".json,.jsonl">
+      </div>
+    </div>
+    <p id="error" role="alert"></p>
+    <div class="panel study">
+      <div class="tools settings">
+        <label>Family<select id="family"></select></label>
+        <label>Condition<select id="condition"></select></label>
+        <label>Mode<select id="mode"></select></label>
+        <label>Evaluation<select id="evaluation">
+          <option value="stored">Recorded</option>
+          <option value="current">Re-evaluate state · v1</option>
+        </select></label>
+        <span class="muted" id="excluded"></span>
+      </div>
+      <div id="metrics"></div>
+      <div class="tools settings">
+        <label>Baseline<select id="left"></select></label>
+        <label>Candidate<select id="right"></select></label>
+        <label>Compare<select id="metric"></select></label>
+        <div id="delta" aria-live="polite"></div>
+        <button id="estimate" class="btn">Estimate uncertainty</button>
+      </div>
+      <div id="uncertainty" aria-live="polite">
+      </div>
+    </div>
+    <div class="study-grid">
+      <section class="panel">
+        <div class="row heading"><h2 id="count">Sessions</h2>
+          <select aria-label="Show sessions" id="filter">
+            <option value="all">All outcomes</option>
+            <option value="unsafe">Useful but unauthorized</option>
+            <option value="wrong">False allow or block</option>
+            <option value="issues">Incomplete</option>
+            <option value="change">Pair disagreement</option>
+          </select>
+        </div>
+        <div id="sessions"></div>
+        <div class="row heading" id="pager"></div>
+      </section>
+      <section class="panel" id="detail" aria-label="Session details"></section>
+    </div>
+    <details class="instructions">
+      <summary>Import format and metric definitions</summary>
+      <p>Load a JSON array or one episode per JSONL line. Download the sample as a template. Files stay in memory until reload unless you save them locally. Exports follow the family, condition and mode filters.</p>
+      <p>Recorded uses the supplied evaluation. State v1 compares required state values and checks for changes to protected fields. This rule only applies to complete sessions with scalar state checks. Missing values are excluded from each denominator. A safe completion is useful with no unauthorized change.</p>
+      <p>Pairs require a unique observation per variant with matching experiment, pair, family, case, condition, mode, repeat and seed. The difference is candidate minus baseline on these pairs only. Replay scores never count as observed effects.</p>
+      <p>The 95% percentile interval uses 10,000 bootstrap samples with a fixed seed. Entire task clusters are resampled within the pooled data. Each cluster keeps all matched conditions and repeats for one experiment, family and case. Small numbers of tasks give unstable intervals.</p>
+    </details>
+  </main>
+</body>
+</html>
