@@ -46,6 +46,13 @@ def test_windowed_comparison_and_labels(client, monkeypatch):
     assert len(page["previous"]) == len(page["report"]["results"]) == 10
     assert page["comparison"]["regressions"] == ["case_106"]
     assert page["comparison"]["improvements"] == ["case_0"]
+    client.patch(
+        "/api/runs/" + original["id"] + "/labels/case_106", json={"human_ok": True}
+    ).raise_for_status()
+    short = client.get(path + "/page?compact=true&limit=1&focus=case_106").json()
+    assert short["previous"][0]["human_ok"] is True
+    assert short["comparison"]["counts"]["improvements"] == 1
+    assert short["comparison"]["improvements"] == short["report"]["improvements"] == []
     assert client.get(path + "/page?limit=201").status_code == 422
     assert client.get(path + "/page?filter=Regression").json()["matched"] == 1
     assert client.get(path + "/page?q=%25").json()["matched"] == 0
@@ -80,3 +87,37 @@ def test_upgrade_prior_db_in_place(client):
     assert page["labelled"] == 1
     assert page["report"]["results"][0]["human_ok"] is True
     assert client.get(path + "/page").json() == page
+
+
+@pytest.mark.parametrize(
+    "number", ["9007199254740993.0", "1e-1000", "0.123456789012345678"]
+)
+def test_input_rejects_rounded_floats(client, number):
+    response = client.post(
+        "/api/datasets",
+        content='{"name":"amount","cases":[{"id":"a","input":0,"expected":'
+        + number
+        + "}]}",
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert "precision" in response.json()["detail"]
+
+
+def test_page_labels_and_total_share_one_snapshot(client, monkeypatch):
+    from agent_eval import pages
+
+    run = client.post("/api/runs", json={"dataset_id": "demo", "version": "v2"}).json()
+    key = run["id"]
+    case = run["results"][0]["case"]["id"]
+    progress = pages.progress
+
+    def write_during_read(sql, run_id):
+        monkeypatch.setattr(pages, "progress", progress)
+        app.state.store.patch_label(run_id, case, True)
+        return progress(sql, run_id)
+
+    monkeypatch.setattr(pages, "progress", write_during_read)
+    page = client.get("/api/runs/" + key + "/page?filter=Unlabelled").json()
+    assert page["matched"] == 4 and page["labelled"] == 0
+    assert client.get("/api/runs/" + key + "/page").json()["labelled"] == 1

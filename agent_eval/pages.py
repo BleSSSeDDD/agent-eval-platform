@@ -115,7 +115,7 @@ FILTERS = {
 }
 
 
-def page(sql, key, *, offset, limit, filter, q, baseline_id, focus):
+def page(sql, key, *, offset, limit, filter, q, baseline_id, focus, compact=False):
     fingerprint, report = read_header(sql, key)
     if baseline_id is None:
         baseline_id = report.get("baseline_id")
@@ -131,6 +131,9 @@ def page(sql, key, *, offset, limit, filter, q, baseline_id, focus):
         if other != fingerprint or report["judge_model"] != before["judge_model"]:
             raise ValueError("comparison requires identical cases and judge model")
         base += " JOIN eval_results b ON b.case_id=r.case_id AND b.run_id=?"
+        base += (
+            " LEFT JOIN eval_labels bl ON bl.run_id=b.run_id AND bl.case_id=b.case_id"
+        )
         params.append(baseline_id)
         comparison = {"excluded": [], "improvements": [], "regressions": []}
         differences = sql(
@@ -163,19 +166,31 @@ def page(sql, key, *, offset, limit, filter, q, baseline_id, focus):
             offset = index // limit * limit
     if offset >= matched:
         offset = max(0, matched - 1) // limit * limit
-    columns = "r.result,l.human_ok" + (",b.result" if baseline_id else "")
+    columns = "r.result,l.human_ok"
+    if baseline_id:
+        columns += ",b.result,bl.human_ok"
     items = sql(
         "SELECT " + columns + base + " ORDER BY r.ordinal LIMIT ? OFFSET ?",
         [*params, limit, offset],
     ).fetchall()
     labelled, report["calibration"] = progress(sql, key)
     report["results"] = [result_with_label(row[0], row[1]) for row in items]
+    if compact:
+        visible = {r.case.id for r in report["results"]}
+        for section in (report, comparison):
+            if section is None:
+                continue
+            section["counts"] = {}
+            for name in ("improvements", "regressions", "excluded"):
+                ids = section.get(name, [])
+                section["counts"][name] = len(ids)
+                section[name] = [cid for cid in ids if cid in visible]
     return {
         "report": report,
         "comparison": comparison,
         "matched": matched,
         "labelled": labelled,
-        "previous": [Result.model_validate_json(row[2]) for row in items]
+        "previous": [result_with_label(row[2], row[3]) for row in items]
         if baseline_id
         else [],
         "offset": offset,
