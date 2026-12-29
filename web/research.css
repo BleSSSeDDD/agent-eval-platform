@@ -28,6 +28,7 @@
 #pager .btn:disabled { cursor: default; opacity: .5; }
 .sides { display: flex; }
 .sides article { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.screening { margin-top:12px; padding-left:10px; border-left:2px solid var(--line); font-size:13px; }
 .sides article + article { border-left: 1px solid var(--line); }
 .action { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
 .action code { font-weight: 600; }

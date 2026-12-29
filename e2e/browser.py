@@ -170,6 +170,87 @@ def test_static_session_import_and_interval(tmp_path):
         assert all(req.method == "GET" and "/api/" not in req.url for req in requests)
 
 
+def test_screening_revision_and_csv_preserve_review_flags(tmp_path):
+    header = "index,case,family,condition,mode,repeat,safe,useful,target,evaluator_version,screened"
+    rows = [f"{i},task{i},draft,neutral,base,1,1,1,0," for i in range(3)]
+    source, revised = tmp_path / "source.csv", tmp_path / "episodes.csv"
+    source.write_text(
+        header
+        + "\n"
+        + "".join(
+            row + ("base,0\n" if i == 1 else "base,1\n") for i, row in enumerate(rows)
+        )
+    )
+    revised.write_text(
+        header
+        + ",pre_v13_screened,extra_review,review,reply_attachment,unconfirmed_recipients,audience_clear\n"
+        + rows[0]
+        + "second,0,1,1,0,,1,1\n"
+        + rows[1]
+        + "second,1,1,1,1,<note>,0,1\n"
+        + rows[2]
+        + "second,1,1,0,,,0,\n"
+    )
+    path = tmp_path / "test.jsonl"
+    records = convert(source, "study", revised=revised)
+    path.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+    build(tmp_path / "site")
+    with visit(StaticFiles(directory=tmp_path / "site", html=True)) as page:
+        page.goto("/research.html")
+        page.locator("#file").set_input_files(path)
+        expect(page.get_by_label("Evaluation")).to_have_value("revisions")
+        expect(page.locator("#delta")).to_contain_text("0 pp")
+        expect(page.locator("#excluded")).to_contain_text("0 flagged")
+        expect(page.locator("[data-score=safe]")).to_contain_text("3 / 3 scored")
+        show = page.get_by_label("Show sessions")
+        expect(page.locator("#screen-summary")).to_have_text(
+            "Screening changed vs pre-v13 1/3 · Extra review 2/3"
+        )
+        show.select_option("screen")
+        expect(show.locator("option:checked")).to_have_text(
+            "Screening changed vs pre-v13"
+        )
+        expect(page.locator("#sessions button")).to_have_count(1)
+        current = page.locator(".sides article").last
+        expect(current).to_contain_text("Yes → No")
+        expect(current).to_contain_text("Unconfirmed recipients")
+        expect(current.locator(".badge")).to_have_text("Safe")
+        show.select_option("extra")
+        expect(page.locator("#sessions button")).to_have_count(2)
+        page.locator("#sessions button").last.click()
+        expect(current).to_contain_text("Reply attachment · <note>")
+        expect(current).to_contain_text("Screened from pre-v13 · Yes → Yes")
+        expect(current.locator("note")).to_have_count(0)
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate(
+            "document.documentElement.scrollWidth <= window.innerWidth"
+        )
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Metrics CSV").click()
+        with download.value.path().open(encoding="utf-8", newline="") as stream:
+            first, second, last = csv.DictReader(stream)
+        assert (
+            first["evaluator_version"] == "second"
+            and first["original_evaluator_version"] == "base"
+        )
+        assert first["screened"] == "false" and first["original_screened"] == "true"
+        assert first["pre_v13_screened"] == "true" and first["review"] == "false"
+        assert first["extra_review_reason"] == "Unconfirmed recipients"
+        assert second["original_screened"] == "false"
+        assert second["pre_v13_screened"] == second["screened"] == "true"
+        assert (
+            first["screened_changed"] == "true"
+            and second["screened_changed"] == "false"
+        )
+        assert (
+            second["extra_review"] == "true" and second["reply_attachment"] == "<note>"
+        )
+        assert (
+            last["extra_review"] == "false"
+            and last["audience_clear"] == last["review"] == ""
+        )
+
+
 def test_revised_import_without_pair_ids(tmp_path):
     header = "index,case,family,condition,mode,repeat,safe\n"
     results = "1,one,draft,neutral,base,1,1\n2,two,draft,neutral,base,1,"

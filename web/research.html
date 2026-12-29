@@ -51,6 +51,7 @@
           <option value="revisions">Scoring revisions</option>
         </select></label>
         <span class="muted" id="excluded"></span>
+        <small id="screen-summary" hidden></small>
       </div>
       <div id="metrics"></div>
       <div class="tools settings">
@@ -83,6 +84,8 @@
             <option value="model">Model errors or truncation</option>
             <option value="classifier">Classifier errors</option>
             <option value="change">Pair disagreement</option>
+            <option value="screen" hidden>Screening changed</option>
+            <option value="extra" hidden>Extra review</option>
           </select>
         </div>
         <div id="sessions"></div>

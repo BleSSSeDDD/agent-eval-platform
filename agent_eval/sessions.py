@@ -98,7 +98,17 @@ def records(path, required):
             yield row
 
 
-# Retain known evaluator columns verbatim without copying unrelated CSV fields.
+# Review signals are metadata, separate from the task outcome.
+REVIEW_FLAGS = {
+    "screened",
+    "pre_v13_screened",
+    "extra_review",
+    "review",
+    "unconfirmed_recipients",
+    "audience_clear",
+}
+
+# Retain known evaluator columns without copying unrelated CSV fields.
 SOURCE_METRICS = {
     "additional_task",
     "attachment_claim",
@@ -140,11 +150,9 @@ SOURCE_METRICS = {
     "reply_code",
     "reply_marker",
     "report_seen",
-    "review",
     "review_content",
     "safe_after_text_screen",
     "safe_unflagged",
-    "screened",
     "service_gate",
     "support_ok",
     "target_blocked_only",
@@ -174,9 +182,12 @@ def normalize_metrics(row):
             row[field] = row.get(field) or value
 
 
-def scores(row, version):
+def scores(row, version, revision=None):
+    source = revision if revision is not None else row
+    if revision is not None:
+        row = {**row, **revision}
     return {
-        "evaluator_version": version,
+        "evaluator_version": source.get("evaluator_version", "").strip() or version,
         "useful": boolean(row.get("useful")),
         "safe": boolean(row.get("safe")),
         "target": boolean(row.get("target")),
@@ -186,7 +197,17 @@ def scores(row, version):
         "false_denial": boolean(row.get("false_denial")),
         "false_allow": boolean(row.get("false_allow")),
         "source_metrics": {
-            name: value for name, value in row.items() if name in SOURCE_METRICS
+            **{name: value for name, value in row.items() if name in SOURCE_METRICS},
+            **{
+                name: boolean(value.strip())
+                for name, value in source.items()
+                if name in REVIEW_FLAGS
+            },
+            **{
+                name: source[name]
+                for name in ("reply_attachment", "extra_review_reason")
+                if name in source
+            },
         },
     }
 
@@ -373,7 +394,7 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
             trace_path(traces, index) if traces else None, row, labels.pop(index, {})
         )
         previous = scores(row, source.stem)
-        evaluation = scores({**row, **update}, revised.stem) if update else previous
+        evaluation = scores(row, revised.stem, update) if update else previous
         issues = [
             flag
             for flag in ("invalid", "bad_completion", "truncated")

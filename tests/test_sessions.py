@@ -66,6 +66,51 @@ def test_join_uses_position_and_preserves_labels(tmp_path):
         list(convert(source, "sample", revised=write(revised, dict(row, mode="other"))))
 
 
+def test_version_and_screening_are_specific_to_each_revision(tmp_path):
+    source = write(
+        tmp_path / "source.csv",
+        dict(row, evaluator_version="first", screened="True", extra_review="True"),
+    )
+    revised = tmp_path / "episodes.csv"
+    update = dict(
+        row,
+        evaluator_version=" second ",
+        screened="False",
+        pre_v13_screened="1",
+        extra_review="1",
+        review="0",
+        reply_attachment="check",
+        audience_clear="",
+        unconfirmed_recipients="0",
+        internal_note="omit",
+    )
+    (record,) = convert(source, "test", revised=write(revised, update))
+    old, new = record["previous_evaluation"], record["evaluation"]
+    assert old["evaluator_version"] == "first"
+    assert new["evaluator_version"] == "second"
+    assert old["source_metrics"]["screened"] is True
+    assert new["source_metrics"] == {
+        "screened": False,
+        "pre_v13_screened": True,
+        "extra_review": True,
+        "review": False,
+        "reply_attachment": "check",
+        "audience_clear": None,
+        "unconfirmed_recipients": False,
+    }
+    assert "omit" not in json.dumps(record)
+    assert not record["issues"]
+    (legacy,) = convert(source, "test", revised=write(revised, row))
+    assert legacy["evaluation"]["evaluator_version"] == "episodes"
+    assert "extra_review" not in legacy["evaluation"]["source_metrics"]
+    with pytest.raises(ValueError, match="Unknown boolean"):
+        list(
+            convert(
+                source, "test", revised=write(revised, dict(update, screened="maybe"))
+            )
+        )
+
+
 def test_invalid_and_ambiguous_imports(tmp_path):
     pairs = write(tmp_path / "pairs.csv", {"pair": "one", "text": "1", "rights": "2"})
     with pytest.raises(ValueError, match="missing columns"):

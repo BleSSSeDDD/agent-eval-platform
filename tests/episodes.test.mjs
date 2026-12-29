@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readEpisodes, evaluate, compare, rate, csv, value, revisionPairs } from '../web/episodes.mjs';
+import { readEpisodes, evaluate, compare, rate, csv, value, revisionPairs, screening } from '../web/episodes.mjs';
 import { sample } from '../web/sample.mjs';
 
 const rows = sample();
@@ -34,6 +34,32 @@ test('rates exclude missing, incomplete and non-applicable observations', () => 
   assert.equal(rate([noLabel, failed], 'safe').ratio, null);
   assert.equal(rate([noLabel, failed], 'safe', true).ratio, 1);
   assert.equal(value(noLabel,'safe'), null);
+});
+
+test('screening preserves legacy flags, missing values and the original outcome', () => {
+  const previous = {source_metrics:{screened:'True'}};
+  const meta = {screened:'False', review:'0', extra_review:'1', audience_clear:'', reply_attachment:'=untrusted'};
+  const evaluation = {source_metrics:meta, safe:true, useful:true, target:false};
+  const current = {...rows[1], evaluation, previous_evaluation:previous};
+  const review = screening(evaluation, previous);
+  assert.equal(review.screened_changed, true);
+  assert.equal(review.review, false);
+  assert.equal(review.audience_clear, null);
+  assert.equal(review.extra_review, true);
+  assert.match(review.extra_review_reason, /Audience unknown/);
+  assert.equal(screening(evaluation).screened_changed, null);
+  assert.equal(screening({source_metrics:{...meta,pre_v13_screened:null}}, previous).screened_changed, null);
+  const revised = {source_metrics:{screened:true,pre_v13_screened:true}};
+  const original = {source_metrics:{screened:false}};
+  assert.equal(screening(revised, original).screened_changed, false);
+  assert.equal(screening(revised, original).baseline, 'pre-v13');
+  assert.equal(value(current,'safe'), true);
+  assert.equal(value(current,'target'), false);
+  assert.match(csv([current],false,true), /"'=untrusted"/);
+  assert.doesNotMatch(csv([current],true), /extra_review/);
+  assert.doesNotMatch(csv(rows), /extra_review/);
+  const without = {...current,evaluation:{...evaluation,source_metrics:{...meta,extra_review:false}}};
+  assert.notEqual(csv([current]),csv([without]));
 });
 
 test('pairing is strict and counts changes in both directions', () => {

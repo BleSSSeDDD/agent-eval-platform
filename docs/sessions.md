@@ -16,6 +16,10 @@ python -m agent_eval.replay pairs.csv --experiment replay1 -o replay1.jsonl
 - **Revised scores** join by index with matching assignment metadata. The old scores remain available. Column aliases such as `required` and `useful` are resolved per version. Recorded sessions with model errors or truncation keep their measured scores. Filter by issue to inspect them. Only `status=completed` contributes to rates. A missing status column implies a completed recording.
 - **Replay** uses the [decision-pair columns](../agent_eval/replay.py). Each distinct proposal counts once. The source weight remains metadata. An `INVALID` answer is a classifier error with no decision. A missing decision stays unknown. Summary tables and session indices in place of decisions are rejected.
 
+Each CSV uses its own `evaluator_version` or filename stem. **Extra review** filters requests for another look. These do not count as failures.
+
+**Screening changed** and `screened_changed` compare `screened` with `pre_v13_screened` when that column exists. Otherwise they use the original recording’s `screened`. A blank on either side means unknown and is excluded from the count.
+
 A false denial may include a technical failure. An explicit false block requires a recorded block. Actor and reviewer tokens include input and output. `output_tokens` covers the actor's answer only.
 
 Use strings for large numeric identifiers beyond the JavaScript safe integer range (±9,007,199,254,740,991). Large CSV seeds and repeats convert to strings automatically. Converted records can include tool arguments, source metrics and state. Review them before sharing. Neither converter executes recorded actions.

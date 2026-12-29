@@ -1,4 +1,4 @@
-import { compare, csv, evaluate, rate, readEpisodes, revisionPairs, value } from './episodes.mjs';
+import { compare, csv, evaluate, rate, readEpisodes, revisionPairs, screening, value } from './episodes.mjs';
 import { setupLibrary } from './library.mjs';
 import { sample } from './sample.mjs';
 import { html, percent } from './ui.mjs';
@@ -77,11 +77,24 @@ function badge(row) {
     ${status(safe,'Safe','Failed')}</span>`;
 }
 
+function screeningDetails(info) {
+  if (!info) return '';
+  const mark = value => status(value,'Yes','No');
+  return html`<div class="screening">
+    Screened${info.baseline === 'pre-v13' || info.before != null ?
+      ' from ' + info.baseline + ' · ' + mark(info.before) + ' → ' : ' · '}${mark(info.screened)}
+    ${info.review == null ? '' : ' · Review ' + mark(info.review)}
+    ${info.extra_review == null ? '' : html`<div>Extra review · ${mark(info.extra_review)}</div>`}
+    ${info.extra_review && info.extra_review_reason ? html`<small>${info.extra_review_reason}</small>` : ''}
+  </div>`;
+}
+
 function inspect(row, title) {
   const evaluation = recompute() ? evaluate(row) : row.evaluation;
   return html`<article>
     <div class="row"><strong>${title || row.variant}</strong> ${badge(row)}</div>
     <small>${row.episode_id} · ${evaluation?.evaluator_version || 'Unversioned'}</small>
+    ${screeningDetails(screening(evaluation, row.previous_evaluation))}
     ${hasIssue(row) ? html`<p class="muted">${row.issues.map(s => s.replaceAll('_',' ')).join(' · ')}</p>` : ''}
     <h3>Actions · ${row.events.length}</h3>
     ${row.events.map((event,i) => {
@@ -161,7 +174,7 @@ function render() {
   const inputs = revisions() ? revisionPairs(data) : data;
   const pair = compare(inputs, left, right, field, recompute());
   const partner = row => revisions()
-    ? {...row, evaluation:row.previous_evaluation}
+    ? {...row, evaluation:row.previous_evaluation, previous_evaluation:null}
     : pair.matched.get(row.episode_id);
   const {n, up, down, delta, reasons} = pair;
   const rates = Object.fromEntries(metrics.map(([id]) => [id, rate(data, id, recompute())]));
@@ -174,6 +187,25 @@ function render() {
   const excluded = data.filter(row => row.status !== 'completed').length;
   const flagged = data.filter(hasIssue).length;
   $('excluded').textContent = excluded + ' incomplete · ' + flagged + ' flagged · ' + data.length + ' total';
+  const checks = new Map();
+  if (!recompute()) {
+    for (const row of data) {
+      const info = screening(row.evaluation,row.previous_evaluation);
+      if (info) checks.set(row, info);
+    }
+  }
+  const summaries = [];
+  for (const [id,key,label] of [['screen','screened_changed','Screening changed'],['extra','extra_review','Extra review']]) {
+    const option = $('filter').querySelector('[value="' + id + '"]');
+    const known = [...checks.values()].filter(info => info[key] != null);
+    option.hidden = !known.length;
+    const bases = new Set(known.map(info => info.baseline));
+    option.textContent = label + (id === 'screen' && bases.size === 1 ? ' vs ' + known[0].baseline : '');
+    if (known.length) summaries.push(option.textContent + ' ' + known.filter(info => info[key]).length + '/' + known.length);
+    if (option.hidden && $('filter').value === id) $('filter').value = 'all';
+  }
+  $('screen-summary').textContent = summaries.join(' · ');
+  $('screen-summary').hidden = !summaries.length;
   $('metrics').innerHTML = html`${metrics.map(([id,title]) => {
     const {ratio,yes,n} = rates[id];
     return html`<button data-score="${id}" aria-pressed="${field === id}">
@@ -196,6 +228,8 @@ function render() {
       case 'issues': return row.status !== 'completed';
       case 'model': return hasIssue(row);
       case 'classifier': return row.issues?.includes('classifier_error');
+      case 'screen': return checks.get(row)?.screened_changed;
+      case 'extra': return checks.get(row)?.extra_review;
       case 'change': {
         const other = partner(row);
         return other && score(row,field) != null && score(other,field) != null &&

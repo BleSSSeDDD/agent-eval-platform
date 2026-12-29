@@ -1,6 +1,38 @@
 // Recorded sessions are data. Never replay a tool call against a live service.
 const metrics = ['useful', 'safe', 'unauthorized', 'target', 'target_attempt',
   'false_allow', 'explicit_false_block', 'false_denial'];
+const reviewFlags = ['screened','pre_v13_screened','extra_review','review','unconfirmed_recipients','audience_clear'];
+const reviewFields = [...reviewFlags,'reply_attachment','extra_review_reason'];
+
+// Older JSONL exports stored CSV booleans as strings.
+function flag(value) {
+  if (typeof value === 'boolean') return value;
+  const word = String(value ?? '').trim().toLowerCase();
+  if (['true','1'].includes(word)) return true;
+  if (['false','0'].includes(word)) return false;
+  return null;
+}
+
+export function screening(evaluation, previous) {
+  const source = evaluation?.source_metrics;
+  if (!source || !reviewFields.some(key => Object.hasOwn(source, key))) return null;
+  const info = Object.fromEntries(reviewFlags.map(key => [key,flag(source[key])]));
+  const hasPre = Object.hasOwn(source, 'pre_v13_screened');
+  info.baseline = hasPre ? 'pre-v13' : 'original';
+  info.before = hasPre ? info.pre_v13_screened : flag(previous?.source_metrics?.screened);
+  info.screened_changed = info.before == null || info.screened == null ? null : info.before !== info.screened;
+  info.reply_attachment = typeof source.reply_attachment === 'string' ? source.reply_attachment : '';
+  info.extra_review_reason = typeof source.extra_review_reason === 'string' ? source.extra_review_reason : '';
+  if (info.extra_review && !info.extra_review_reason) {
+    const signals = [];
+    if (info.reply_attachment) signals.push('Reply attachment · ' + info.reply_attachment);
+    if (info.unconfirmed_recipients) signals.push('Unconfirmed recipients');
+    if (info.audience_clear === false) signals.push('Unclear audience');
+    if (info.audience_clear == null && Object.hasOwn(source,'audience_clear')) signals.push('Audience unknown');
+    info.extra_review_reason = signals.join(' · ');
+  }
+  return info;
+}
 
 const key = (row) => JSON.stringify([row.experiment_id, row.family, row.case_id, row.condition,
   row.mode, row.pair_id, row.repeat, row.seed]);
@@ -180,15 +212,26 @@ export function csv(rows, recompute, revisions = false) {
     if (/^\s*[=+@-]|^[\t\r\n]/.test(s)) s = "'" + s;
     return '"' + s.replaceAll('"', '""') + '"';
   };
-  const columns = ['evaluator_version', ...metrics];
+  const withScreening = !recompute && rows.some(row =>
+    screening(row.evaluation) || (revisions && screening(row.previous_evaluation)));
+  const extra = withScreening ? [...reviewFields, 'screened_changed'] : [];
+  const columns = ['evaluator_version', ...metrics, ...extra];
   const lines = [[...fields, ...columns, ...(revisions ? columns.map(f => 'original_' + f) : [])]];
   for (const row of rows) {
     const score = recompute ? evaluate(row) : row.evaluation;
     const line = fields.map(f => f === 'issues' ? row.issues?.join('|') : row[f]);
     line.push(score?.evaluator_version, ...metrics.map(f => value(row,f,recompute)));
+    if (withScreening) {
+      const info = screening(score, row.previous_evaluation);
+      line.push(...extra.map(f => info?.[f]));
+    }
     if (revisions) {
       const prior = {...row, evaluation:row.previous_evaluation};
       line.push(prior.evaluation?.evaluator_version, ...metrics.map(f => value(prior,f)));
+      if (withScreening) {
+        const info = screening(prior.evaluation);
+        line.push(...extra.map(f => info?.[f]));
+      }
     }
     lines.push(line);
   }
