@@ -87,7 +87,11 @@ def test_saved_legacy_metric_remains_selected(studio):
     page.get_by_label("Evaluator name").fill("Legacy")
     page.get_by_label("Evaluator type").select_option("python")
     page.get_by_label("Metric version").select_option("token-f1@1")
-    page.get_by_role("button", name="Save v1").click()
+    with page.expect_response(
+        lambda r: r.request.method == "POST" and r.url.endswith("/api/evaluators")
+    ) as saved:
+        page.get_by_role("button", name="Save v1").click()
+    assert saved.value.ok
     expect(page.get_by_role("link", name="Legacy · v1")).to_be_visible()
     page.reload()
     expect(page.get_by_label("Metric version")).to_have_value("token-f1@1")
