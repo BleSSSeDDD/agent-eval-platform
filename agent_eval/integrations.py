@@ -7,6 +7,7 @@ from pydantic import Field
 
 from .core import comparable
 from .models import Case, Model, Prediction, Report
+from .numbers import checked_json
 
 
 class Verdict(Model):
@@ -49,10 +50,16 @@ class Ollama:
         )
         response.raise_for_status()
         try:
-            body = response.json()
-            if body.get("done") is not True:
+            body = json.loads(checked_json(response.content))
+            if body.get("done") is not True or body.get("done_reason") not in (None, "stop"):
                 raise ValueError("incomplete response")
-            return Verdict.model_validate_json(body["message"]["content"])
+            content = body["message"]["content"]
+            if not isinstance(content, str):
+                raise TypeError("expected a JSON verdict")
+            verdict = Verdict.model_validate_json(checked_json(content.encode()))
+            if not verdict.reason.strip():
+                raise ValueError("missing reason")
+            return verdict
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise httpx.DecodingError("invalid judge response") from exc
 

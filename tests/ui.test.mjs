@@ -2,8 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   difference, encodeRows, gateReason, html, message, outcome, matchesFilter,
-  parseRows, percent, rateFromPercent, readResponse
+  parseRows, percent, rateFromPercent, readResponse, rateInterval, evidence
 } from '../web/ui.mjs';
+
+test('judge agreement keeps missing verdicts and empty classes separate', () => {
+  assert.equal(rateInterval(0,0),null);
+  assert.equal(rateInterval(0,1)[0],0);
+  assert.equal(rateInterval(1,1)[1],1);
+  assert.ok(Math.abs(rateInterval(1,1)[0] - 0.2065493) < 1e-6);
+  assert.ok(matchesFilter({human_ok:false,judge_ok:true},'False pass'));
+  assert.ok(matchesFilter({human_ok:true,judge_ok:false},'False fail'));
+  assert.ok(!matchesFilter({human_ok:true,judge_ok:null},'False fail'));
+  assert.ok(!matchesFilter({human_ok:null,judge_ok:true},'False pass'));
+});
+
+test('human evidence displays quoted text without treating it as markup', () => {
+  assert.match(String(evidence(JSON.stringify('<script>'))), /&lt;script&gt;/);
+  assert.match(String(evidence('9007199254740993')), /9007199254740993/);
+});
 
 test('fields in nested templates are rendered as text', () => {
   const values = ['<strong>', 'A&B', '" onfocus="test'];

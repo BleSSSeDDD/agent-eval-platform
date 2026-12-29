@@ -101,7 +101,7 @@ def _agreement(sql, key):
     return pairs
 
 
-def _details(sql, key, case_id, identity):
+def _details(sql, key, case_id, identity, blind):
     body, label = sql(
         "SELECT r.result,l.human_ok FROM eval_results r LEFT JOIN eval_labels l "
         "ON l.run_id=r.run_id AND l.case_id=r.case_id WHERE r.run_id=? AND r.case_id=?",
@@ -110,8 +110,8 @@ def _details(sql, key, case_id, identity):
     result = Result.model_validate_json(body)
     rows = sql(
         "SELECT reviewer,human_ok,comment,revision,updated_at FROM eval_reviews "
-        "WHERE run_id=? AND case_id=? ORDER BY reviewer",
-        (key, case_id),
+        "WHERE run_id=? AND case_id=? AND (?=0 OR reviewer=?) ORDER BY reviewer",
+        (key, case_id, int(blind), identity),
     ).fetchall()
     # Render exact numbers as text, including integer IDs beyond JS precision.
     return {
@@ -124,7 +124,7 @@ def _details(sql, key, case_id, identity):
         if result.case.calls is not None
         else None,
         "match": result.case.match,
-        "human_ok": None if label is None else bool(label),
+        **({} if blind else {"human_ok": None if label is None else bool(label)}),
         "reviews": [
             {
                 **_author(author),
@@ -144,7 +144,8 @@ _QUEUE = """
 WITH votes AS (
     SELECT case_id, COUNT(*) AS n, SUM(human_ok) AS correct,
            MAX(CASE WHEN reviewer=? THEN 1 ELSE 0 END) AS mine
-    FROM eval_reviews WHERE run_id=? AND human_ok IS NOT NULL GROUP BY case_id
+    FROM eval_reviews WHERE run_id=? AND human_ok IS NOT NULL
+    AND (?=0 OR reviewer=?) GROUP BY case_id
 ), queue AS (
     SELECT r.case_id,r.ordinal,COALESCE(v.correct,0) AS correct,
            COALESCE(v.n-v.correct,0) AS incorrect,COALESCE(v.mine,0) AS mine
@@ -166,6 +167,7 @@ def queue(
     response: Response,
     key: Key,
     reviewer: Alias | None = None,
+    blind: bool = False,
     filter: Literal["all", "unreviewed", "pending", "disagreements"] = "all",
     offset: int = Query(0, ge=0),
     limit: int = Query(25, ge=1, le=100),
@@ -174,6 +176,8 @@ def queue(
 ):
     response.headers["Cache-Control"] = "no-store"
     identity = _identity(request, reviewer)
+    if blind and filter not in {"all", "pending"}:
+        raise ValueError("This filter requires seeing other reviewers' votes.")
     if filter == "pending" and identity is None:
         raise ValueError("Choose a reviewer to view your pending cases.")
     store = _store(request)
@@ -182,7 +186,7 @@ def queue(
         _, header = pages.read_header(sql, key)
     with store.session() as sql:
         sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" if store.dsn else "BEGIN")
-        args = (identity, key, key)
+        args = (identity, key, int(blind), identity, key)
         eligible, reviewed, mine, overlap, split = sql(
             _QUEUE + "SELECT COUNT(*),COUNT(CASE WHEN correct+incorrect>0 THEN 1 END),"
             "COUNT(CASE WHEN mine=1 THEN 1 END),COUNT(CASE WHEN correct+incorrect>=2 THEN 1 END),"
@@ -190,16 +194,17 @@ def queue(
             args,
         ).fetchone()
         where = " FROM queue WHERE " + _FILTERS[filter]
+        search = ()
         if q:
             term = q.lower().replace("!", "!!").replace("_", "!_").replace("%", "!%")
             where += " AND LOWER(case_id) LIKE ? ESCAPE '!'"
-            args += ("%" + term + "%",)
+            search = ("%" + term + "%",)
         matched, position = sql(
             _QUEUE + "SELECT COUNT(*),MAX(CASE WHEN case_id=? THEN pos END) "
             "FROM (SELECT case_id,ROW_NUMBER() OVER (ORDER BY ordinal)-1 AS pos"
             + where
             + ") AS filtered",
-            (*args[:3], focus, *args[3:]),
+            (*args, focus, *search),
         ).fetchone()
         if position is not None:
             offset = position // limit * limit
@@ -210,10 +215,10 @@ def queue(
             + "SELECT case_id,correct,incorrect,mine"
             + where
             + " ORDER BY ordinal LIMIT ? OFFSET ?",
-            (*args, limit, offset),
+            (*args, *search, limit, offset),
         ).fetchall()
         selected = focus if position is not None else rows[0][0] if rows else None
-        return {
+        response_data = {
             "reviewer": _author(identity) if identity else None,
             "counts": {
                 "eligible": eligible,
@@ -224,7 +229,7 @@ def queue(
                 "unanimous": overlap - split,
                 "disagreements": split,
             },
-            "pairs": _agreement(sql, key),
+            "pairs": [] if blind else _agreement(sql, key),
             "matched": matched,
             "offset": offset,
             "limit": limit,
@@ -232,8 +237,15 @@ def queue(
                 {"id": case, "correct": yes, "incorrect": no, "mine": bool(voted)}
                 for case, yes, no, voted in rows
             ],
-            "selected": _details(sql, key, selected, identity) if selected else None,
+            "selected": _details(sql, key, selected, identity, blind) if selected else None,
         }
+        if blind:
+            response_data["counts"] = {
+                field: response_data["counts"][field] for field in ("eligible", "excluded", "mine")
+            }
+            response_data["items"] = [{"id":row[0], "mine":bool(row[3])} for row in rows]
+            response_data["blind"] = True
+        return response_data
 
 
 @contextmanager

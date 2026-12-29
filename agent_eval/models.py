@@ -213,13 +213,26 @@ class Result(Model):
 
 
 class Calibration(Model):
-    tp: int
-    fp: int
-    tn: int
-    fn: int
+    tp: int = Field(ge=0)
+    fp: int = Field(ge=0)
+    tn: int = Field(ge=0)
+    fn: int = Field(ge=0)
     precision: Rate | None
     recall: Rate | None
     f1: Rate | None
+    tpr: Rate | None = None
+    tnr: Rate | None = None
+
+    @model_validator(mode="after")
+    def class_rates(self):
+        # Older report files have no per-class rates. Do not treat an absent
+        # class as zero correct decisions, or trust conflicting imported rates.
+        for field, hits, misses in (("tpr", self.tp, self.fn), ("tnr", self.tn, self.fp)):
+            rate = hits / (hits + misses) if hits + misses else None
+            if field in self.model_fields_set and getattr(self, field) != rate:
+                raise ValueError(f"{field} disagrees with the confusion matrix")
+            setattr(self, field, rate)
+        return self
 
 
 class Comparison(Model):

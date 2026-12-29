@@ -34,11 +34,11 @@ def case_fingerprint(cases: Iterable[Case]) -> str:
     return sha256(content.encode("utf-8")).hexdigest()
 
 
-def vacancy_counts(value) -> Counter:
+def vacancy_keys(value):
     def norm(text: str):
         return text.strip().casefold()
 
-    return Counter(
+    return [
         (
             norm(item.company_name),
             norm(item.position_name),
@@ -48,7 +48,11 @@ def vacancy_counts(value) -> Counter:
             tuple(sorted(map(norm, item.tech_stack))),
         )
         for item in vacancies.validate_python(value, extra="ignore")
-    )
+    ]
+
+
+def vacancy_counts(value) -> Counter:
+    return Counter(vacancy_keys(value))
 
 
 def deterministic(case: Case, prediction: Prediction) -> tuple[bool | None, bool | None]:
@@ -109,8 +113,12 @@ def check(case: Case, prediction: Prediction, judge=None, *, evaluator=None) -> 
 
 def calibrate(results: list[Result]) -> Calibration:
     counts = Counter((item.human_ok, item.judge_ok) for item in results)
-    tp, fp = counts[True, True], counts[False, True]
-    tn, fn = counts[False, False], counts[True, False]
+    return calibration_from_counts(counts)
+
+
+def calibration_from_counts(counts) -> Calibration:
+    # Each key is (human, evaluator). Missing verdicts are not disagreements.
+    tp, fp, tn, fn = (counts.get(pair, 0) for pair in [(1, 1), (0, 1), (0, 0), (1, 0)])
     return Calibration(
         tp=tp,
         fp=fp,
@@ -136,6 +144,8 @@ def validate_baseline(
     metadata = (baseline.evaluator_threshold, baseline.evaluator_name, baseline.evaluator_version)
     if any((value is None) != (evaluator_id is None) for value in metadata):
         raise ValueError("inconsistent baseline evaluator")
+    if baseline.evaluator_threshold == 0:
+        raise ValueError("baseline evaluator threshold must be greater than zero")
     if (
         judge_model != baseline.judge_model
         or len(cases) != len(baseline.results)

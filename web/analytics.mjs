@@ -55,11 +55,11 @@ function controls(html, data) {
     if (!series.has(rev.series_id)) series.set(rev.series_id, []);
     series.get(rev.series_id).push(rev);
   }
-  return html`<section class="panel padded filters" aria-label="Comparison filters">
+  return html`<section class="filters" aria-label="Comparison filters">
     <label class="field">Dataset<select name="dataset_id">
       ${datasets.map(d => html`<option value="${d.id}">${d.name} · ${short(d.id)}</option>`)}
     </select></label>
-    <label class="field">Experiment<select name="experiment">
+    <label class="field" ${series.size ? '' : 'hidden'}>Experiment<select name="experiment">
       <option value="">All experiments &amp; other runs</option>
       ${[...series.values()].map(revs => html`<optgroup label="${revs[0].name}">
         <option value="series_id:${revs[0].series_id}">${revs[0].name} · All revisions</option>
@@ -67,7 +67,7 @@ function controls(html, data) {
           <option value="experiment_id:${e.experiment_id}">${e.name} · r${e.revision}</option>`)}
       </optgroup>`)}
     </select></label>
-    <label class="field">Scoring &amp; snapshot<select name="group">
+    <label class="field" ${groups.length > 1 ? '' : 'hidden'}>Scoring &amp; snapshot<select name="group">
       ${groups.map(g => html`<option value="${g.baseline_id}">${configLabel(g)}</option>`)}
     </select></label>
     <label class="field">Baseline<select name="baseline_id">
@@ -78,12 +78,10 @@ function controls(html, data) {
 
 // Break the line at each absent measurement. A real zero sits on the axis.
 function chart(html, data, key, width, selected) {
-  const mini = width == null;
   const {baseline, runs, total, offset} = data;
   const values = runs.map(run => run[key]).filter(n => n != null);
   const reference = baseline[key];
   if (!values.length) {
-    if (mini) return html`<svg aria-hidden="true"></svg>`;
     const field = key === 'tokens' ? 'input_tokens and output_tokens' :
       key === 'cost_usd' ? 'cost_usd' : 'latency_ms';
     return html`<p class="plot-empty">No ${metrics[key].toLowerCase()} measurements in these runs.<br>
@@ -92,10 +90,9 @@ function chart(html, data, key, width, selected) {
   const max = Math.max(...values, reference ?? 0);
   const unit = key === 'errors' || key === 'tokens' ? 1 : 10 ** Math.floor(Math.log10(max / 4 || 1));
   const top = rate(key) ? 1 : Math.max(max, 4 * unit * Math.ceil((max || 1) / (4 * unit)));
-  const w = mini ? 140 : Math.max(220, width);
-  const h = mini ? 26 : 218;
-  const left = mini ? 4 : rate(key) ? 38 : 65, right = mini ? 4 : 9;
-  const bottom = mini ? 23 : h - 30, upper = mini ? 3 : 14;
+  const w = Math.max(220, width), h = 218;
+  const left = rate(key) ? 38 : 65, right = 9;
+  const bottom = h - 30, upper = 14;
   const stride = (w - left - right) / runs.length;
   const x = i => left + stride * (i + .5);
   const y = n => bottom - n / top * (bottom - upper);
@@ -111,19 +108,17 @@ function chart(html, data, key, width, selected) {
   const axis = n => rate(key) ? percent(n) :
     n && n < .01 ? n.toExponential(1) : compact.format(n);
   return html`<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"
-      ${mini ? html`aria-hidden="true"` : html`role="group" aria-label="${metrics[key]} by run"`}>
-    ${mini ? '' : ticks.map(n => html`
+      role="group" aria-label="${metrics[key]} by run">
+    ${ticks.map(n => html`
       <line class="axis" x1="${left}" y1="${y(n)}" x2="${w-right}" y2="${y(n)}"/>
       <text x="${left-7}" y="${y(n)+4}" text-anchor="end">${axis(n)}</text>`)}
     ${segments.map(points => html`
-      <path class="area" d="M${points[0][0]} ${bottom} L${points.join(' ')} L${points.at(-1)[0]} ${bottom}Z"/>
       <path class="series" d="M${points.join(' ')}"/>`)}
-    ${reference == null || mini ? '' : html`<line class="baseline" x1="${left}" x2="${w-right}"
+    ${reference == null ? '' : html`<line class="baseline" x1="${left}" x2="${w-right}"
       y1="${y(reference)}" y2="${y(reference)}"/>`}
     ${runs.map((r, i) => {
       const dot = r[key] == null ? html`<text class="missing" text-anchor="middle" x="${x(i)}" y="${bottom-5}">–</text>` :
-        html`<circle class="mark" cx="${x(i)}" cy="${y(r[key])}" r="${mini ? 2 : 3.75}"/>`;
-      if (mini) return r[key] != null ? dot : '';
+        html`<circle class="mark" cx="${x(i)}" cy="${y(r[key])}" r="3.75"/>`;
       const label = `Run ${index(i)} · ${r.version} · ${format(key, r[key])}`;
       return html`<g class="target" data-point="${i}" tabindex="0" role="button"
           aria-pressed="${i === selected}" aria-label="${label}">
@@ -173,12 +168,11 @@ function comparison(html, data) {
         <td>${r.changes?.improvements ?? '—'}</td><td>${r.changes?.regressions ?? '—'}</td>
         <td>${r.changes?.excluded ?? '—'}</td>
       </tr>`)}</tbody></table></div>
-    <p class="note">Pass rate uses all cases. Coverage is the share scored. Changes exclude pairs with an unscored case.
-      Tokens combine input and output. A dash means unavailable or not applicable.
+    <p class="note">Pass rate counts all cases. Changes compare only scored pairs.
       ${[baseline, ...runs].some(r => r.experiment?.kind === 'rescore') ?
         'Re-scores reuse the original run’s latency, tokens and cost.' : ''}</p>
   </section>
-  <section class="panel" aria-label="Version stability">
+  ${versions.some(v => v.count > 1) ? html`<section class="panel" aria-label="Version stability">
     <div class="heading row"><h2>Version stability</h2><small>Pass rate across matching runs · retries and re-scores excluded</small></div>
     ${versions.length ? html`<div class="scroll"><table>
       <thead><tr><th>Version</th><th>Experiment</th><th>Runs</th><th>Mean</th>
@@ -195,11 +189,8 @@ function comparison(html, data) {
         <td>${percent(v.min)}</td><td>${percent(v.max)}</td>
         <td>${format('pass_rate', v.spread, true)}</td>
       </tr>`)}</tbody></table></div>` : ''}
-    <p class="note">${versions.some(v => v.count > 1) ?
-      'The dot marks the mean. Spread is the maximum minus the minimum in percentage points (pp).' :
-      document.documentElement.hasAttribute('data-demo') ? 'One run per version in this sample.' :
-      html`Repeat a version in <a href="#experiments">Experiments</a> to measure the spread in pass rate.`}</p>
-  </section>`;
+    <p class="note">The dot marks the mean. Spread is the difference between the highest and lowest pass rates.</p>
+  </section>` : ''}`;
 }
 
 function download(data, raw) {
@@ -246,13 +237,17 @@ export async function mount(root, {api, html, go, params, signal}) {
   let metric = 'pass_rate';
   const position = i => total - offset - runs.length + i + 1;
   root.innerHTML = html`<div class="title-row"><h1>Analytics</h1><div class="tools">
-    <button class="btn" data-refresh>Refresh</button>
-    <button class="btn primary" data-export>Export page JSON</button></div></div>
+    <button class="btn" data-refresh ${document.documentElement.hasAttribute('data-demo') ? 'hidden' : ''}>Refresh</button>
+    <button class="btn" data-export>Export page JSON</button></div></div>
     <div class="analytics stack">
       ${controls(html, data)}
       ${data.pending ? html`<p class="muted">${data.pending} older runs still need indexing. Refresh to index the next 10.</p>` : ''}
       <section class="panel padded stack" aria-label="Run trends">
-        <div class="row"><h2>Run trends</h2><div class="tools">
+        <div class="row"><div class="tools"><h2>Run trends</h2>
+          <select aria-label="Inspect run" name="inspect">
+            ${runs.map((r,i) => html`<option value="${i}">#${position(i)} · ${r.version} · ${short(r.id)}</option>`)}
+          </select>
+        </div><div class="tools">
           ${total > limit ? html`<button class="btn" data-older>Older</button>` : ''}
           <small>${total === 1 ? '1 compatible run' : `${position(0)}–${total-offset} of ${total} compatible runs`}</small>
           ${total > limit ? html`<button class="btn" data-newer>Newer</button>` : ''}
@@ -260,16 +255,11 @@ export async function mount(root, {api, html, go, params, signal}) {
         <div class="metric-tabs" role="group" aria-label="Plot metric">
           ${Object.entries(metrics).map(([key,title]) => html`<button type="button" data-metric="${key}"
             aria-label="${title}" aria-pressed="${key === metric}">
-            <span class="muted">${title}</span><strong></strong><span data-delta></span>
-            ${chart(html, data, key)}</button>`)}
+            <span>${title}</span><strong></strong><span data-delta></span></button>`)}
         </div>
         <div class="plot-layout">
           <div class="stack">
-            <div class="row"><div class="legend"></div>
-              <select aria-label="Inspect run" name="inspect">
-                ${runs.map((r,i) => html`<option value="${i}">#${position(i)} · ${r.version} · ${short(r.id)}</option>`)}
-              </select>
-            </div>
+            <div class="legend"></div>
             <div class="plot"></div>
           </div>
           <div class="inspect stack" aria-live="polite"></div>
@@ -319,7 +309,7 @@ export async function mount(root, {api, html, go, params, signal}) {
     for (const tab of tabs) {
       const key = tab.dataset.metric;
       tab.querySelector('strong').textContent = format(key, run[key]);
-      tab.querySelector('[data-delta]').innerHTML = change(html, run, key);
+      tab.querySelector('[data-delta]').innerHTML = run.delta?.[key] === 0 ? '' : change(html, run, key);
     }
     for (const node of plot.querySelectorAll('[data-point]')) {
       node.setAttribute('aria-pressed', Number(node.dataset.point) === index);

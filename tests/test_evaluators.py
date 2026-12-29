@@ -39,6 +39,39 @@ def trial(api, config, expected, output, **case):
     return response.json()
 
 
+@pytest.mark.parametrize("config", [EXACT, F1])
+def test_zero_threshold_cannot_turn_a_zero_score_into_a_pass(api, config):
+    config = {**config, "threshold": 0}
+    assert (
+        api.post(PATH, json={"name": "Never fails", "config": config}).status_code
+        == 422
+    )
+    response = api.post(
+        PATH + "/test",
+        json={
+            "config": config,
+            "case": {"id": "a", "input": None, "expected": "one"},
+            "prediction": {"id": "a", "output": "two"},
+        },
+    )
+    assert response.status_code == 422
+    assert not api.get(PATH).json()
+
+
+def test_overlap_v2_keeps_signs_and_structured_types(api):
+    config = {**F1, "metric_version": "2"}
+    for expected, actual in [
+        ("100", "-100"),
+        ("10.0", "10 0"),
+        (True, "true"),
+        ({"k": 1}, {"k": -1}),
+    ]:
+        assert not trial(api, config, expected, actual)["passed"]
+    assert trial(api, config, "Tax −100", "tax -100")["passed"]
+    # Existing revisions keep their tokenizer.
+    assert trial(api, F1, "100", "-100")["passed"]
+
+
 def test_version_history_and_conflicting_publications(api):
     first = publish(api, EXACT)
     draft = {"name": first["name"], "config": F1, "previous_id": first["id"]}

@@ -34,6 +34,22 @@ def test_deterministic_failure_overrides_judge(monkeypatch):
     assert report.results[0].judge_ok and not report.gate_passed
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"done":true,"message":{"content":"{\\"passed\\":false,\\"passed\\":true,\\"reason\\":\\"ok\\"}"}}',
+        '{"done":false,"done":true,"message":{"content":"{\\"passed\\":true,\\"reason\\":\\"ok\\"}"}}',
+        '{"done":true,"message":{"content":"{\\"passed\\":true,\\"reason\\":\\"   \\"}"}}',
+        '{"done":true,"done_reason":"length","message":{"content":"{\\"passed\\":true,\\"reason\\":\\"ok\\"}"}}',
+    ],
+)
+def test_ambiguous_judge_responses_never_count_as_a_vote(monkeypatch, content):
+    response = httpx.Response(200, request=httpx.Request("POST", "http://localhost"), content=content)
+    monkeypatch.setattr(httpx, "post", Mock(return_value=response))
+    result = sample(Ollama(model="local")).results[0]
+    assert result.judge_ok is None and result.judge_error
+
+
 def test_trace_export_requires_explicit_destination(monkeypatch):
     sdk = pytest.importorskip("langfuse")
     factory = Mock()

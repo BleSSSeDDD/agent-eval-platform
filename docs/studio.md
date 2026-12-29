@@ -17,7 +17,11 @@ Dataset checks cover exact JSON, vacancy fields and optional tool calls. Set `or
 
 **Evaluators** can replace the output check with a text rule, a Python metric or an Ollama rubric. Tool expectations still apply. Register trusted Python metrics on server startup with `agent_eval.evaluators.register_metric(name, version, function)`. The function receives a case and a prediction and returns a score from 0 to 1.
 
-**Review queue** separates personal votes from shared labels. An editor can publish a majority with at least two matching votes. Ties stay unresolved. Cohen’s κ uses only cases rated by both people. Shared labels drive judge calibration.
+Choose a case threshold above 0%. Token F1 v2 preserves numeric signs and compares structured values exactly. Word overlap ignores order and meaning. Saved v1 metrics keep their original scoring.
+
+**Review queue** hides other votes by default. Rate answers before opening reports. Uncheck **Hide other reviews** to compare votes. An editor can publish a majority with at least two matching votes. Ties stay unresolved. Cohen’s κ uses only cases rated by both people.
+
+**Human agreement** compares shared labels with evaluator decisions. TPR measures acceptance of correct answers, TNR measures rejection of wrong ones. Missing decisions are excluded. Use a held-out, independently labelled sample of both classes to validate a judge.
 
 ## Quality gates
 

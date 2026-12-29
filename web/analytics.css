@@ -1,16 +1,15 @@
 .analytics { --plot-color: var(--accent); }
-.analytics .filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+.analytics .filters { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:14px; }
 .analytics .filters select { text-overflow:ellipsis; font-weight:400; }
-.analytics .metric-tabs { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; }
+.analytics .metric-tabs { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); border-block:1px solid var(--line); }
 .analytics .metric-tabs button {
-  text-align:left; padding:10px 12px; border:1px solid var(--line); background:white; border-radius:8px;
-  min-width:0; display:grid; align-content:start; gap:4px;
+  text-align:left; padding:10px 12px; border:0; background:white;
+  min-width:0; display:grid; align-content:start; gap:2px; color:var(--muted);
 }
-.analytics .metric-tabs button[aria-pressed=true], .analytics .metric-tabs button:hover {
-  border-color:var(--accent); background:var(--tint);
-}
-.analytics .metric-tabs strong { font-size:clamp(16px,1.5vw,21px); letter-spacing:-.03em; }
-.analytics .metric-tabs svg { display:block; width:100%; height:24px; }
+.analytics .metric-tabs button:hover { background:var(--bg); }
+.analytics .metric-tabs button[aria-pressed=true] { color:#3730a3; background:var(--tint); box-shadow:inset 0 -2px var(--accent); }
+.analytics .metric-tabs strong { font-size:18px; color:var(--text); letter-spacing:-.02em; }
+.analytics .metric-tabs button[aria-pressed=true] strong { color:inherit; }
 .analytics .metric-tabs span { font-size:12px; }
 .analytics .better { color:var(--green); }
 .analytics .worse { color:var(--red); }
@@ -19,7 +18,6 @@
 .analytics .plot svg { width:100%; display:block; }
 .analytics .plot text { fill:var(--muted); font:12px "Segoe UI",sans-serif; }
 .analytics .series { stroke:var(--plot-color); stroke-width:2.5; fill:none; stroke-linejoin:round; }
-.analytics .area { fill:var(--plot-color); opacity:.075; }
 .analytics .mark { fill:white; stroke:var(--plot-color); stroke-width:2; }
 .analytics .missing { fill:var(--muted); }
 .analytics .axis { stroke:var(--line); }
@@ -34,7 +32,7 @@
 .analytics .legend span::before { content:""; display:inline-block; width:16px; border-top:2px solid var(--plot-color); vertical-align:middle; margin-right:6px; }
 .analytics .legend .prior::before { border-top:2px dashed var(--muted); }
 .analytics .plot-empty { padding:54px 12px; text-align:center; color:var(--muted); background:#f7f8fb; border-radius:8px; }
-.analytics .inspect { background:#f7f8fb; border-radius:8px; padding:14px; align-self:start; gap:10px; }
+.analytics .inspect { border-left:1px solid var(--line); padding-left:18px; align-self:start; gap:10px; }
 .analytics .inspect dl { display:grid; grid-template-columns:1fr auto; gap:4px 12px; }
 .analytics .inspect dd { font-size:13px; text-align:right; }
 .analytics .inspect small { display:block; }
@@ -51,11 +49,12 @@
 .analytics .range circle { fill:var(--accent); stroke:white; stroke-width:1.5; }
 .analytics .range .interval { stroke:#a6a4fb; }
 @media (max-width:1180px) {
-  .analytics .filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .analytics .filters { grid-auto-flow:row; grid-template-columns:repeat(2,minmax(0,1fr)); }
   .analytics .metric-tabs { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
 @media (max-width:800px) {
   .analytics .plot-layout { grid-template-columns:minmax(0,1fr); }
+  .analytics .inspect { padding:14px 0 0; border-left:0; border-top:1px solid var(--line); }
 }
 @media (max-width:540px) {
   .analytics .metric-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }

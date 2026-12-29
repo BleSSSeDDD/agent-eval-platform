@@ -25,7 +25,7 @@ export async function mount(root, {api, html, notify, go, params, signal}) {
   const latest = current && revisions.find(r => r.name === current.name);
   const next = (latest?.version || 0) + 1;
   const config = current?.config || {kind:'offline'};
-  const metric = config.kind === 'python' ? config.metric + '@' + config.metric_version : null;
+  const metric = config.kind === 'python' ? config.metric + '@' + config.metric_version : 'token-f1@2';
   const find = selector => root.querySelector(selector);
   const jobLink = revision => revision.available
     ? html`<a href="#jobs?evaluator_id=${revision.id}">Use v${revision.version} in job →</a>`
@@ -57,7 +57,7 @@ export async function mount(root, {api, html, notify, go, params, signal}) {
             </div>
             <div class="stack" id="python">
               <label class="field">Metric version<select name="metric" required>
-                ${metric && !metrics.some(m => metricId(m) === metric)
+                ${!metrics.some(m => metricId(m) === metric)
                   ? html`<option value="">${metric} · unavailable</option>` : ''}
                 ${metrics.map(m => html`<option value="${metricId(m)}">${m.name} · v${m.version}</option>`)}
               </select></label>
@@ -117,7 +117,7 @@ export async function mount(root, {api, html, notify, go, params, signal}) {
   fields.kind.value = config.kind;
   fields.rule.value = config.rule || 'exact';
   fields.sensitive.checked = !!config.case_sensitive;
-  if (metric && metrics.some(m => metricId(m) === metric)) fields.metric.value = metric;
+  if (metrics.some(m => metricId(m) === metric)) fields.metric.value = metric;
   if (models.includes(config.model)) fields.model.value = config.model;
   let saving = false, testing = false, generation = 0;
 
@@ -131,9 +131,11 @@ export async function mount(root, {api, html, notify, go, params, signal}) {
     find('#words').hidden = fields.keywords.disabled = kind !== 'offline' || rule !== 'keywords';
     find('#minimum').hidden = fields.threshold.disabled = kind === 'ollama';
     find('#rule-hint').textContent = hints[rule];
-    find('#metric-hint').textContent = fields.metric.value === 'token-f1@1'
-      ? 'Token F1 balances precision and recall using case-insensitive word counts.'
-      : 'Only metric versions registered on the server can run.';
+    const hintsByMetric = {
+      'token-f1@1':'Legacy word overlap ignores signs, order and JSON types. Use v2 for signed numbers.',
+      'token-f1@2':'Measures word overlap, including signed numbers. JSON uses exact matching. Word order and meaning are not checked.'
+    };
+    find('#metric-hint').textContent = hintsByMetric[fields.metric.value] || 'Only registered metrics can run.';
     const unavailable = (kind === 'ollama' && !fields.model.value) || (kind === 'python' && !fields.metric.value);
     save.disabled = test.disabled = unavailable || saving || testing;
   }
@@ -143,6 +145,7 @@ export async function mount(root, {api, html, notify, go, params, signal}) {
     if (kind === 'ollama') return {kind, model:fields.model.value, rubric:fields.rubric.value.trim()};
     const threshold = config.threshold != null && fields.threshold.value === fields.threshold.defaultValue
       ? config.threshold : rateFromPercent(fields.threshold.value);
+    if (!threshold) throw Error('Enter a threshold greater than 0%.');
     if (kind === 'python') {
       const [metric, metric_version] = fields.metric.value.split('@');
       return {kind, threshold, metric, metric_version};

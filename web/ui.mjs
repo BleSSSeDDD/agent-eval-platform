@@ -19,6 +19,23 @@ export function percent(n) {
   return n == null ? '—' : `${+(100 * n).toFixed(2)}%`;
 }
 
+export function evidence(json) {
+  if (json.startsWith('"')) {
+    const text = JSON.parse(json);
+    if (text.trim()) return html`<p class="evidence-text" dir="auto">${text}</p>`;
+  }
+  return html`<pre>${json}</pre>`;
+}
+
+// 95% Wilson score interval for one class of independently labelled answers.
+export function rateInterval(hits, n) {
+  if (!n) return null;
+  const z = 1.959963984540054;
+  const mid = hits + z*z/2;
+  const half = z * Math.sqrt(hits * (1 - hits/n) + z*z/4);
+  return [hits ? (mid-half)/(n+z*z) : 0, hits === n ? 1 : (mid+half)/(n+z*z)];
+}
+
 export function rateFromPercent(input) {
   // Shift the decimal point before the first binary floating-point conversion.
   const [mantissa, power = '0'] = input.toLowerCase().split('e');
@@ -83,6 +100,8 @@ export function matchesFilter(row, filter, comparison) {
     case 'Failed': return !row.passed;
     case 'Model error': return !!row.error;
     case 'Judge error': return !!row.judge_error;
+    case 'False pass': return row.human_ok === false && row.judge_ok === true;
+    case 'False fail': return row.human_ok === true && row.judge_ok === false;
     case 'Unlabelled': return !row.error && row.human_ok == null;
     case 'Regression': return comparison?.regressions.includes(row.case.id) ?? false;
     case 'Improved': return comparison?.improvements.includes(row.case.id) ?? false;

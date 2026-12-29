@@ -10,6 +10,7 @@ from fastapi.encoders import jsonable_encoder
 
 from agent_eval import analytics, experiments, traces
 from agent_eval.core import evaluate
+from agent_eval.diagnostics import differences
 from agent_eval.models import Report, RunInput
 from agent_eval.store import ROOT, Store, builtins
 
@@ -47,6 +48,7 @@ def snapshot():
     return {
         "datasets": [item.model_dump(mode="json") for item in datasets.values()],
         "runs": [item.model_dump(mode="json") for item in reversed(reports)],
+        "differences": {item.id: differences(item.results) for item in reports},
     }
 
 

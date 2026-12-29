@@ -1,4 +1,4 @@
-import {html, percent} from './ui.mjs';
+import {html, percent, evidence} from './ui.mjs';
 
 const label = vote => vote == null ? 'No vote' : vote ? 'Correct' : 'Incorrect';
 const author = r => html`<bdi>${r.reviewer}</bdi>${r.local ? html` <small>local</small>` : ''}`;
@@ -8,15 +8,13 @@ const filters = [
   ['unreviewed','Unreviewed'], ['disagreements','Disagreements']
 ];
 
-function progress({counts:c, pairs}, open) {
-  return html`<section class="panel" aria-label="Run progress">
-    <dl class="stats review-stats">
-      <div><dt>Reviewed</dt><dd>${c.reviewed} / ${c.eligible}</dd></div>
-      <div><dt>My votes</dt><dd>${c.mine ?? '—'}</dd></div>
-      <div><dt>Disagreements</dt><dd>${c.disagreements}</dd></div>
-      <div><dt>Unanimous</dt><dd>${c.unanimous} / ${c.overlap}</dd></div>
-    </dl>
-    <details class="note review-agreement" ${open ? 'open' : ''}>
+function progress({counts:c, pairs, blind}, open) {
+  if (blind) return html`<span class="muted">${c.mine == null ? c.eligible + ' cases' :
+    c.mine + ' / ' + c.eligible + ' reviewed by you'}</span>`;
+  return html`<span>${c.reviewed} / ${c.eligible} reviewed</span>
+    ${c.mine == null ? '' : html`<span>My votes · ${c.mine}</span>`}
+    <span>Disagreements · ${c.disagreements}</span>
+    <details class="review-agreement" ${open ? 'open' : ''}>
       <summary>Reviewer agreement ${c.overlap ? '· ' + percent(c.unanimous / c.overlap) : ''}</summary>
       <p>Unanimity counts cases with at least two votes across this run.
         Each pair is compared only on cases both reviewers rated.
@@ -29,14 +27,14 @@ function progress({counts:c, pairs}, open) {
           <td>${p.kappa == null ? '—' : p.kappa.toFixed(3)}</td></tr>`)}</tbody>
       </table></div>` : html`<p>No pair has rated the same case yet.</p>`}
     </details>
-  </section>`;
+  `;
 }
 
-function queue({matched, items, selected, offset, limit, reviewer, counts}, q) {
+function queue({matched, items, selected, offset, limit, reviewer, counts, blind}, q) {
   return html`<aside aria-label="Case queue">
     <div class="review-query">
       <label class="field">Queue filter<select name="filter">
-        ${filters.map(([id,text]) => html`<option value="${id}"
+        ${filters.filter(([id]) => !blind || id === 'all' || id === 'pending').map(([id,text]) => html`<option value="${id}"
           ${id === 'pending' && !reviewer ? 'disabled' : ''}>${text}</option>`)}
       </select></label>
       <form role="search"><input aria-label="Search case IDs" type="search" name="q"
@@ -51,12 +49,12 @@ function queue({matched, items, selected, offset, limit, reviewer, counts}, q) {
       </div>` : ''}
     </div>
     <div class="review-list">${items.map(row => {
-      const votes = row.correct + row.incorrect;
+      const votes = blind ? 0 : row.correct + row.incorrect;
       const split = row.correct && row.incorrect;
       return html`<button data-case="${row.id}" aria-pressed="${row.id === selected.id}">
         <span class="mono">${row.id}</span>
-        <span class="badge ${split ? 'review-split' : ''}">${split ? 'Split' :
-          row.mine ? 'Voted' : votes ? votes + (votes === 1 ? ' vote' : ' votes') : 'New'}</span>
+        ${row.mine || votes ? html`<small class="${split ? 'review-split' : ''}">${split ? 'Split' :
+          row.mine ? 'Voted' : votes + (votes === 1 ? ' vote' : ' votes')}</small>` : ''}
       </button>`;
     })}</div>
   </aside>`;
@@ -126,14 +124,14 @@ function detail(run, page, role, notesOpen) {
       <button class="btn" data-case="${items[index+1]?.id}" data-next="${offset+limit}"
         ${offset+index+1 >= matched ? 'disabled' : ''}>Next case →</button>
     </div></div>
-    <div class="review-evidence"><h3>Input</h3><pre>${s.input}</pre>
-      <div class="split"><div><h3>Expected · ${s.match}</h3><pre>${s.expected}</pre></div>
-        <div><h3>Agent output</h3><pre>${s.output}</pre></div></div>
+    <div class="review-evidence"><h3>Input</h3>${evidence(s.input)}
+      <div class="split"><div><h3>Reference</h3>${evidence(s.expected)}</div>
+        <div><h3>Agent output</h3>${evidence(s.output)}</div></div>
     </div>
     <div class="row"><small>Tool calls · ${s.calls}${s.expected_calls == null ? '' : ' · ' + s.expected_calls + ' expected'}</small>
       <a href="#traces?run=${run}&case=${s.id}">Inspect trace ↗</a></div>
     ${decision(reviewer, mine, role)}
-    ${verdicts(s, items[index], role, notesOpen)}
+    ${page.blind ? '' : verdicts(s, items[index], role, notesOpen)}
   </section>`;
 }
 
@@ -160,14 +158,17 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
   const $ = selector => root.querySelector(selector);
   const alias = config.user ? '' : lastAlias();
   const filter = filters.some(([id]) => id === params.get('filter')) ? params.get('filter') : 'all';
+  const blind = role !== 'viewer' && params.get('mode') !== 'group';
   const initial = {
-    alias, filter:filter === 'pending' && !alias && !config.user ? 'all' : filter,
+    alias, blind, filter:(filter === 'pending' && !alias && !config.user) ||
+      (blind && ['unreviewed','disagreements'].includes(filter)) ? 'all' : filter,
     q:(params.get('q') || '').slice(0,96), offset:0, focus:params.get('case')
   };
   let busy = false, dirty = false, state, page;
 
   async function load(next) {
     const query = new URLSearchParams({filter:next.filter, q:next.q, offset:next.offset});
+    if (next.blind) query.set('blind','true');
     if (next.alias) query.set('reviewer',next.alias);
     if (next.focus) query.set('focus',next.focus);
     const data = await api(endpoint + '?' + query);
@@ -181,6 +182,7 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
     page = data;
     dirty = false;
     const link = new URLSearchParams({run:run.id});
+    if (!state.blind) link.set('mode','group');
     if (state.filter !== 'all') link.set('filter',state.filter);
     if (state.q) link.set('q',state.q);
     if (focus) link.set('case',focus);
@@ -204,10 +206,14 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
                 autocomplete="off" placeholder="Enter your alias" value="${state.alias}"></label>
               <button class="btn ${state.alias ? '' : 'primary'}">Use alias</button>
             </form>`}
-          ${config.user ? '' : html`<small>Local aliases are shared on this server. Anyone using an alias can edit its reviews.</small>`}
+          ${config.user ? '' : html`<small>Local aliases are shared. Anyone using the same alias can edit its reviews.</small>`}
+          <div class="review-progress tools" aria-label="Run progress">
+            ${role === 'viewer' ? '' : html`<label class="tools"><input type="checkbox" name="blind" ${state.blind ? 'checked' : ''}> Hide other reviews</label>`}
+            ${progress(data,pairsOpen)}
+          </div>
+          ${run.judge_model || run.evaluator_id ? html`<small>Rate the answer against the reference. Tool checks are scored separately.</small>` : ''}
         </section>
         <p class="error review-error" role="alert"></p>
-        ${progress(data,pairsOpen)}
         <div class="panel review-layout">${queue(page,state.q)}${detail(run.id,page,role,notesOpen)}</div>
       </div>`;
     wire();
@@ -280,6 +286,12 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
 
   function wire() {
     const runSelect = $('[name=run]'), filter = $('[name=filter]');
+    const hide = $('[name=blind]');
+    if (hide) hide.onchange = async () => {
+      const blind = hide.checked;
+      await change({blind, filter:'all'});
+      if (hide.isConnected) hide.checked = state.blind;
+    };
     runSelect.value = run.id;
     runSelect.onchange = () => {
       if (discard()) {
@@ -301,7 +313,7 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
       $('.review-alias').onsubmit = event => {
         event.preventDefault();
         const alias = input.value.trim();
-        if (alias) change({alias});
+        if (alias) change({alias, blind:true, filter:'all'});
         else {
           input.setCustomValidity('Enter a reviewer alias.');
           input.reportValidity();

@@ -31,5 +31,11 @@ def test_studio_demo_uses_only_bundled_reports(tmp_path, monkeypatch):
             "internhub-current"
         )
         expect(page.get_by_role("link", name="Experiments")).to_have_count(0)
+        page.goto("/demo/#runs/internhub-concise?case=no-salary")
+        table = page.get_by_role("table", name="Vacancy differences")
+        expect(table).to_contain_text("Minimum salary")
+        expect(table.locator("tbody td").last).to_have_text("5000")
+        page.get_by_text("Full JSON", exact=False).click()
+        expect(page.locator("#details details .split")).to_be_visible()
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         assert not any("/api/" in url for url in requests)

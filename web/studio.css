@@ -45,4 +45,5 @@
   .view .padded { padding:14px; }
   .grid { grid-template-columns:minmax(0,1fr); }
   .topbar .nav a { padding-inline:6px; }
+  #sections a { padding-inline:7px; }
 }

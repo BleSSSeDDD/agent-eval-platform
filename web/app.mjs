@@ -1,12 +1,13 @@
 import {canEdit, connect, downloadReport, fetchApi} from './access.mjs';
 import {
-  html, message, percent, rateFromPercent, encodeRows, readResponse, gateReason,
+  html, message, percent, rateFromPercent, rateInterval, encodeRows, readResponse, gateReason, evidence,
   difference, outcome, matchesFilter
 } from './ui.mjs';
 
 const $ = selector => document.querySelector(selector);
 const main = $('#main'), modal = $('#modal');
 const demo = document.documentElement.hasAttribute('data-demo');
+let demoDifferences;
 let evaluators = [], config, datasets, runs, generation = 0, page = 0, displayed, timer;
 let writes = Promise.resolve();
 const pageSize = 50;
@@ -73,6 +74,7 @@ async function load() {
   try {
     if (demo) {
       const fixture = await (await fetch('./demo.json')).json();
+      demoDifferences = fixture.differences;
       datasets = fixture.datasets.map(d => ({ ...d, count: d.cases.length }));
       runs = fixture.runs;
     } else {
@@ -205,7 +207,7 @@ async function fetchPage(view, offset, focus) {
   const comparison = base ? difference(report, base) : null;
   const results = report.results.filter(r => matchesFilter(r, filter, comparison) &&
     r.case.id.toLowerCase().includes(q.toLowerCase()));
-  return {report:{...report, results}, comparison, previous:base?.results ?? [], matched:results.length,
+  return {report:{...report, results}, comparison, differences:demoDifferences?.[id], previous:base?.results ?? [], matched:results.length,
     labelled:report.results.filter(r => r.human_ok != null).length, offset:0, limit:pageSize};
 }
 
@@ -291,9 +293,27 @@ function showRuns(view, frame, focus) {
   inspect(view, frame, focus);
 }
 
-function calibration(c) {
-  return html`${Object.entries(c).map(([k, v]) => html`<div><dt>${k.toUpperCase()}</dt>
-    <dd>${k.length === 2 ? v : percent(v)}</dd></div>`)}`;
+function calibration(c, labelled, runId) {
+  const paired = c.tp + c.fp + c.fn + c.tn;
+  const review = html`<a href="./studio.html#review?run=${runId}">Review answers</a>`;
+  if (!paired) return html`<p>No paired decisions. ${labelled ? 'No evaluator verdict for the labelled answers.' :
+    'Add shared labels to compare the evaluator with human decisions.'} ${review}</p>`;
+  function row(name, hits, misses, filter) {
+    const n = hits + misses;
+    const bounds = rateInterval(hits, n);
+    return html`<tr><th scope="row">${name}</th>
+      <td>${n ? hits + ' / ' + n : 'No labels'}</td>
+      <td>${n ? percent(hits/n) : '—'}</td>
+      <td>${bounds ? bounds.map(percent).join(' – ') : '—'}</td>
+      <td>${misses ? html`<button type="button" class="btn" data-mismatch="${filter}">${filter} (${misses})</button>` : n ? '0' : '—'}</td>
+    </tr>`;
+  }
+  return html`<div class="scroll"><table aria-label="Human and evaluator decisions">
+    <thead><tr><th>Human label</th><th>Matched</th><th>Rate</th><th>95% interval</th><th>Disagreements</th></tr></thead>
+    <tbody>${row('Correct · TPR', c.tp, c.fn, 'False fail')}${row('Incorrect · TNR', c.tn, c.fp, 'False pass')}</tbody>
+  </table></div>
+  <p>${paired} paired · ${labelled-paired} without a verdict · Precision ${percent(c.precision)} · Recall ${percent(c.recall)} · F1 ${percent(c.f1)}</p>
+  <p class="muted">Shared answer labels only. Wilson intervals assume independent cases. These labels may have been reviewed after seeing the results. ${review}</p>`;
 }
 
 function inspect(view, frame, focus) {
@@ -318,7 +338,7 @@ function inspect(view, frame, focus) {
     fields.push(['Tokens in / out', `${report.input_tokens ?? '—'} / ${report.output_tokens ?? '—'}`]);
   }
   if (report.cost_usd != null) fields.push(['Cost', cost(report.cost_usd)]);
-  const filters = ['All', 'Failed', 'Unlabelled', 'Model error', ...(report.judge_model || report.evaluator_id ? ['Judge error'] : []),
+  const filters = ['All', 'Failed', 'Unlabelled', 'Model error', ...(report.judge_model || report.evaluator_id ? ['Judge error','False pass','False fail'] : []),
     ...(diff ? ['Improved', 'Regression'] : [])];
   $('#report').innerHTML = html`<div class="title-row">
     <div class="tools"><h2>${name(report.dataset_id)}</h2>${badge(report.version)}<small class="mono muted">${report.id.slice(0, 8)}</small></div>
@@ -330,8 +350,9 @@ function inspect(view, frame, focus) {
     <div class="panel">
       <dl class="stats">${fields.map(([title, value]) => html`<div><dt>${title}</dt><dd>${value}</dd></div>`)}</dl>
       ${!report.gate_passed ? html`<p class="note">Recorded gate · ${badge(gateReason(report), 'red')}</p>` : ''}
-      ${report.judge_model || report.evaluator_id ? html`<details class="case"><summary>Calibration · ${report.evaluator_name || report.judge_model}</summary>
-        <dl id="calibration" class="stats">${calibration(report.calibration)}</dl></details>` : ''}
+      ${report.judge_model || report.evaluator_id ? html`<details class="case" ${view.showCalibration ? 'open' : ''}>
+        <summary>Human agreement · ${report.evaluator_name || report.judge_model}</summary>
+        <div id="calibration"></div></details>` : ''}
       ${['failed','pending'].includes(report.export_status) ? html`<div class="note tools" id="trace-status">
         Langfuse · ${report.export_error || 'Delivery unconfirmed. Verify receipt before retrying.'}<button id="retry" class="btn">Retry export</button></div>` : ''}
       ${demo && report.dataset_id === 'internhub'
@@ -407,6 +428,14 @@ function inspect(view, frame, focus) {
 
   if ($('#baseline')) $('#baseline').onchange = e => change({baseline:e.target.value}, frame.offset, view.focus);
   $('#filter').onchange = e => change({filter:e.target.value});
+  if ($('#calibration')) {
+    const element = $('#calibration');
+    element.parentElement.ontoggle = () => { if (element.isConnected) view.showCalibration = element.parentElement.open; };
+    element.onclick = event => {
+      const filter = event.target.closest('[data-mismatch]')?.dataset.mismatch;
+      if (filter) change({filter, q:''});
+    };
+  }
   query.oninput = () => {
     view.turn++;
     clearTimeout(view.searchTimer);
@@ -416,7 +445,7 @@ function inspect(view, frame, focus) {
     $('#export').disabled = !!view.pending.size;
     $('#progress').textContent = frame.labelled + ' / ' + (report.total - errors) + ' reviewed' +
       (view.pending.size ? ' · Saving…' : '');
-    if ($('#calibration')) $('#calibration').innerHTML = calibration(report.calibration);
+    if ($('#calibration')) $('#calibration').innerHTML = calibration(report.calibration, frame.labelled, report.id);
   }
 
   function selectCase(id) {
@@ -435,7 +464,7 @@ function inspect(view, frame, focus) {
       }
     }
     $('#details').innerHTML = chosen
-      ? detail(chosen, previous.find(r => r.case.id === view.focus), report.id)
+      ? detail(chosen, previous.find(r => r.case.id === view.focus), report.id, frame.differences?.[view.focus])
       : html`<p class="muted">No matching cases.</p>`;
     if (!chosen || chosen.error) return;
     const group = $('#details fieldset');
@@ -464,7 +493,8 @@ function inspect(view, frame, focus) {
         if (displayed !== view || frame !== view.frame) return;
         progress();
         const refocus = view.focus === key && document.activeElement === document.body;
-        if (view.filter === 'Unlabelled' && chosen.human_ok != null) {
+        if (['Unlabelled','False pass','False fail'].includes(view.filter) &&
+            !matchesFilter(chosen, view.filter, diff)) {
           const index = rows.indexOf(chosen);
           rows.splice(index, 1);
           frame.matched--;
@@ -505,7 +535,29 @@ function inspect(view, frame, focus) {
   renderList(focus);
 }
 
-function detail(row, before, runId) {
+function vacancyDiff(row, changes) {
+  const fields = {company_name:'Company',position_name:'Position',min_salary:'Minimum salary',
+    location:'Location',application_deadline:'Application deadline',tech_stack:'Tech stack'};
+  const value = v => v == null || v === '' ? 'Not provided' :
+    Array.isArray(v) ? v.join(', ') : typeof v === 'string' ? v : JSON.stringify(v);
+  const title = vacancy => vacancy.company_name + ' · ' + vacancy.position_name;
+  const rows = changes.flatMap(change => {
+    if (change.kind === 'invalid') return [html`<tr><th>Invalid format</th>
+      <td>Vacancy list</td><td>${change.path.join(' / ')} ${change.reason}</td></tr>`];
+    const ref = row.case.expected[change.expected], actual = row.prediction.output[change.actual];
+    if (!ref) return [html`<tr><th>Extra vacancy</th><td>—</td><td>${title(actual)}</td></tr>`];
+    if (!actual) return [html`<tr><th>Missing vacancy</th><td>${title(ref)}</td><td>—</td></tr>`];
+    return change.fields.map(field => html`<tr>
+      <th scope="row">${fields[field]}${row.case.expected.length > 1 ? html`<small>${title(ref)}</small>` : ''}</th>
+      <td>${value(ref[field])}</td><td>${value(actual[field])}</td>
+    </tr>`);
+  });
+  return html`<div class="scroll"><table class="differences" aria-label="Vacancy differences">
+    <thead><tr><th>Difference</th><th>Expected</th><th>Agent output</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+function detail(row, before, runId, differences) {
   const { case: item, prediction: p } = row;
   const errors = r => html`
     ${r.error ? html`<p class="error">Model error · ${r.error}</p>` : ''}
@@ -518,28 +570,38 @@ function detail(row, before, runId) {
   return html`<div class="row"><h2 class="mono">${item.id}</h2>
       <div class="tools"><span class="muted">${timings.filter(Boolean).join(' · ')}</span>
       <a href="./studio.html#traces?run=${runId}&case=${item.id}">Trace ↗</a></div></div>
-    <div class="tools checks">${badge(item.match)}
-    ${[['Output', row.output_ok], ['Tools', row.calls_ok], [row.evaluator_id ? 'Evaluator' : 'Judge', row.judge_ok]].map(([label, ok]) =>
+    <div class="tools checks">
+    ${[[row.evaluator_id ? 'Dataset check (reference)' : 'Output', row.output_ok], ['Tools', row.calls_ok],
+      [row.evaluator_id ? 'Evaluator' : item.match === 'judge' ? 'Judge' : 'Judge (advisory)', row.judge_ok]].map(([label, ok]) =>
       ok == null ? '' : html`<span>${label} ${verdict(ok)}</span>`)}</div>
     ${row.metric_score != null ? html`<p>Score · ${percent(row.metric_score)}</p>` : ''}
     ${errors(row)}
     ${row.reason ? html`<p>${row.evaluator_id ? 'Evaluator' : 'Judge'} · ${row.reason}</p>` : ''}
-    <h3>Input</h3>${code(item.input)}
-    <div class="split">
-      <div><h3>Expected</h3>${code(item.expected)}</div>
-      <div><h3>Output</h3>${row.error ? 'Unavailable' : code(p.output)}</div>
-      ${before ? html`<div><h3>Baseline · ${verdict(before.passed)}</h3>
-        ${errors(before)}${before.error ? '' : code(before.prediction.output)}</div>` : ''}
-    </div>
-    ${item.calls || p.calls.length || before?.prediction.calls.length
-      ? html`<details open><summary>Tool calls · ${item.calls ? item.ordered ? 'Ordered' : 'Unordered' : 'Trace only'}</summary>
-        <div class="split">${trace('Expected', item.calls)}${trace('Actual', p.calls)}
-        ${before ? trace('Baseline', before.prediction.calls) : ''}</div></details>` : ''}
-    ${row.error ? '' : html`<fieldset class="tools"><legend>Human review${demo ? ' · temporary' : ''}</legend>
+    ${differences?.length ? vacancyDiff(row, differences) : ''}
+    <h3>Input</h3>${evidence(JSON.stringify(item.input, null, 2))}
+    ${outputDetails()}
+    ${toolDetails()}
+    ${row.error ? '' : html`<fieldset class="tools"><legend>${row.judge_ok != null || row.judge_error ? 'Shared label · answer only' : 'Human review'}${demo ? ' · temporary' : ''}</legend>
       ${[['Correct', true], ['Incorrect', false], ['Clear', null]].map(([text, value]) =>
       html`<button class="btn" data-label="${JSON.stringify(value)}" aria-pressed="${value != null && value === row.human_ok}">${text}</button>`)}
       ${demo ? '' : html`<a href="./studio.html#review?run=${runId}&case=${item.id}">Review queue ↗</a>`}
     </fieldset>`}`;
+
+  function outputDetails() {
+    const content = html`<div class="split">
+      <div><h3>Expected</h3>${code(item.expected)}</div>
+      <div><h3>Output</h3>${row.error ? 'Unavailable' : code(p.output)}</div>
+      ${before ? html`<div><h3>Baseline · ${verdict(before.passed)}</h3>
+        ${errors(before)}${before.error ? '' : code(before.prediction.output)}</div>` : ''}
+    </div>`;
+    return differences?.length ? html`<details><summary>Full JSON${before ? ' and baseline' : ''}</summary>${content}</details>` : content;
+  }
+  function toolDetails() {
+    return item.calls || p.calls.length || before?.prediction.calls.length
+      ? html`<details open><summary>Tool calls · ${item.calls ? item.ordered ? 'Ordered' : 'Unordered' : 'Trace only'}</summary>
+        <div class="split">${trace('Expected', item.calls)}${trace('Actual', p.calls)}
+        ${before ? trace('Baseline', before.prediction.calls) : ''}</div></details>` : '';
+  }
 }
 
 function edit(datasetId) {

@@ -72,7 +72,10 @@ def test_multi_reviewer_and_publish(studio):
     note = '<img src="bogus" onerror="alert(1)"> & \n проверить'
     _save(page, "Correct", note)
     _choose(page, "Ivan")
+    expect(page.locator(".review-shared")).to_have_count(0)
+    expect(page.get_by_text(note)).to_have_count(0)
     _save(page, "Incorrect", "Missing context")
+    page.get_by_label("Hide other reviews").uncheck()
     expect(page.get_by_text("Votes are tied.", exact=False)).to_be_visible()
     page.get_by_label("Queue filter").select_option("disagreements")
     expect(page.locator(".review-pages")).to_contain_text("1–1 of 1")
@@ -82,8 +85,11 @@ def test_multi_reviewer_and_publish(studio):
     page.locator(".review-agreement summary").click()
     expect(page.locator(".review-agreement tbody")).to_contain_text("0 / 1")
     _choose(page, "Rui")
+    expect(page.get_by_label("Hide other reviews")).to_be_checked()
+    expect(page.locator(".review-shared")).to_have_count(0)
     _save(page, "Correct")
     assert page.request.get("/api/runs/" + key).json()["results"][0]["human_ok"] is None
+    page.get_by_label("Hide other reviews").uncheck()
     page.get_by_role("button", name="Publish majority · Correct").click()
     expect(page.get_by_text("The shared label matches the majority.")).to_be_visible()
     assert page.request.get("/api/runs/" + key).json()["results"][0]["human_ok"] is True
@@ -91,6 +97,9 @@ def test_multi_reviewer_and_publish(studio):
     expect(page.get_by_role("radio", name="Correct", exact=True)).to_be_checked()
     _choose(page, "Ivan")
     expect(page.get_by_label("Comment", exact=True)).to_have_value("Missing context")
+    page.get_by_label("Hide other reviews").uncheck()
+    page.get_by_label("Queue filter").select_option("disagreements")
+    expect(page.locator(".review-pages")).to_contain_text("1–1 of 1")
     _save(page, "Correct", "Resolved")
     expect(page.get_by_text("No matching cases")).to_be_visible()
     page.get_by_role("button", name="Show all cases").click()

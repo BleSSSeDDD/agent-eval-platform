@@ -45,6 +45,30 @@ def _vote(api, path, who, vote, revision=0, comment=""):
     assert response.json()["revision"] == revision + 1
 
 
+def test_blind_queue_omits_shared_labels_comments_and_vote_counts(api):
+    root = _run(api, 4)
+    path = root + "/case_0"
+    initial = api.get(root + "?reviewer=Lin&blind=true").json()
+    _vote(api, path, "Ann", True, comment="Do not reveal")
+    _vote(api, path, "Bob", True)
+    api.post(
+        path + "/publish", json={"correct": 2, "incorrect": 0, "previous": None}
+    ).raise_for_status()
+    assert api.get(root + "?reviewer=Lin&blind=true").json() == initial
+    assert "human_ok" not in initial["selected"]
+    _vote(api, path, "Lin", False, comment="my own note")
+    page = api.get(root + "?reviewer=Lin&blind=true").json()
+    assert page["counts"] == {"eligible": 4, "excluded": 1, "mine": 1}
+    assert page["items"][0] == {"id": "case_0", "mine": True}
+    assert [r["comment"] for r in page["selected"]["reviews"]] == ["my own note"]
+    assert (
+        api.get(root + "?reviewer=Lin&blind=true&filter=pending").json()["matched"] == 3
+    )
+    assert api.get(root + "?blind=true&filter=disagreements").status_code == 422
+    assert api.get(root + "?blind=true").json()["selected"]["reviews"] == []
+    assert api.get(root).json()["selected"]["human_ok"] is True
+
+
 def test_windowed_queue_and_personal_progress(api, monkeypatch):
     root = _run(api, 121)
     other = _run(api, 2)

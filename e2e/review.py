@@ -4,7 +4,55 @@ import json
 
 from playwright.sync_api import expect
 
+from agent_eval.integrations import Ollama, Verdict
+
 pytest_plugins = ("e2e.browser",)
+
+
+def test_judge_alignment_tracks_disagreements_in_both_directions(api_page, monkeypatch):
+    page = api_page
+    monkeypatch.setenv("OLLAMA_MODEL", "fake")
+    monkeypatch.setattr(
+        Ollama,
+        "__call__",
+        lambda self, case, prediction: Verdict(
+            passed=prediction.output, reason="test verdict"
+        ),
+    )
+    cases = [
+        {"id": name, "input": "?", "expected": True, "match": "judge"}
+        for name in ("fp", "fn", "tp")
+    ]
+    dataset = page.request.post(
+        "/api/datasets", data={"name": "Test", "cases": cases}
+    ).json()
+    run = page.request.post(
+        "/api/runs",
+        data={
+            "dataset_id": dataset["id"],
+            "version": "demo",
+            "judge": True,
+            "predictions": [{"id": c["id"], "output": c["id"] != "fn"} for c in cases],
+        },
+    ).json()
+    path = "/api/runs/" + run["id"] + "/labels/"
+    for key in ("fp", "fn", "tp"):
+        assert page.request.patch(path + key, data={"human_ok": key != "fp"}).ok
+    page.goto("/#runs/" + run["id"])
+    page.reload()
+    page.locator("summary", has_text="Human agreement").click()
+    summary = page.locator("#calibration")
+    expect(summary).to_contain_text("3 paired")
+    expect(summary.locator("tbody tr").first).to_contain_text("50%")
+    expect(summary.locator("tbody tr").last).to_contain_text("0 / 1")
+    for label, key in (("False pass", "fp"), ("False fail", "fn")):
+        summary.get_by_role("button", name=label).click()
+        expect(page.get_by_label("Filter cases")).to_have_value(label)
+        expect(page.locator("#case-list button")).to_have_count(1)
+        expect(page.locator("#details h2")).to_have_text(key)
+    page.locator('[data-label="false"]').click()
+    expect(page.locator("#details")).to_contain_text("No matching cases")
+    expect(summary.get_by_role("button", name="False fail")).to_have_count(0)
 
 
 def add_run(page, size=60):

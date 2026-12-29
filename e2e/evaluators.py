@@ -51,7 +51,7 @@ def test_publish_test_and_use_version(studio):
     expect(page.get_by_label("Keywords")).to_have_value("Paris\nFrance")
     expect(page.get_by_label("Evaluator name")).not_to_be_editable()
     page.get_by_label("Evaluator type").select_option("python")
-    expect(page.get_by_label("Metric version")).to_have_value("token-f1@1")
+    expect(page.get_by_label("Metric version")).to_have_value("token-f1@2")
     page.get_by_label("Agent answer").fill("Paris Paris")
     test.click()
     expect(result).to_contain_text("Passed · 66.67%")
@@ -59,6 +59,7 @@ def test_publish_test_and_use_version(studio):
     expect(history.get_by_role("link", name=name + " · v2")).to_be_visible()
     page.reload()
     expect(page.get_by_label("Evaluator type")).to_have_value("python")
+    expect(page.get_by_label("Metric version")).to_have_value("token-f1@2")
     page.get_by_label("Find evaluator").fill("unknown")
     expect(history).to_contain_text("No matching evaluators")
     page.get_by_label("Find evaluator").clear()
@@ -79,6 +80,18 @@ def test_publish_test_and_use_version(studio):
     details = page.get_by_role("region", name="Job details")
     expect(details).to_contain_text(name + " · v1")
     expect(details.get_by_role("link", name="Open run")).to_be_visible()
+
+
+def test_saved_legacy_metric_remains_selected(studio):
+    page = studio
+    page.get_by_label("Evaluator name").fill("Legacy")
+    page.get_by_label("Evaluator type").select_option("python")
+    page.get_by_label("Metric version").select_option("token-f1@1")
+    page.get_by_role("button", name="Save v1").click()
+    expect(page.get_by_role("link", name="Legacy · v1")).to_be_visible()
+    page.reload()
+    expect(page.get_by_label("Metric version")).to_have_value("token-f1@1")
+    expect(page.locator("#metric-hint")).to_contain_text("ignores signs")
 
 
 def test_invalid_and_duplicate_drafts_stay_editable(studio):

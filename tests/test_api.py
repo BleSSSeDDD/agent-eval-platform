@@ -121,9 +121,20 @@ def test_import_and_calibration_survive_restart(monkeypatch, database):
             "precision": 0.5,
             "recall": 0.5,
             "f1": 0.5,
+            "tpr": 0.5,
+            "tnr": 0.5,
         }
+        for selection, expected in (("False pass", "fp"), ("False fail", "fn")):
+            page = api.get(path + "/page", params={"filter": selection}).json()
+            assert page["report"]["calibration"] == scores
+            assert [r["case"]["id"] for r in page["report"]["results"]] == [expected]
+        assert api.get(path + "/export").json()["calibration"] == scores
         updated = api.put(f"{path}/labels/fp", json={"human_ok": None}).json()
         assert updated["calibration"]["precision"] == 1
+        assert updated["calibration"]["tnr"] == 1
+        patch = api.patch(f"{path}/labels/tn", json={"human_ok": None}).json()
+        assert patch["calibration"]["tnr"] is None
+        assert patch["calibration"]["tpr"] == 0.5
         assert api.put(f"{path}/labels/unknown", json={"human_ok": True}).status_code == 404
 
 

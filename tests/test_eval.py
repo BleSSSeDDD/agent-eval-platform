@@ -5,8 +5,8 @@ import pytest
 from pydantic import ValidationError
 
 from agent_eval.__main__ import main
-from agent_eval.core import check, compare, evaluate
-from agent_eval.models import Case, Dataset, Prediction, RunInput
+from agent_eval.core import calibrate, check, compare, evaluate
+from agent_eval.models import Calibration, Case, Dataset, Prediction, RunInput
 from agent_eval.store import ROOT, Store, builtins
 
 
@@ -68,6 +68,24 @@ def test_reject_incomplete_or_duplicate_predictions(ids):
     )
     with pytest.raises(ValueError, match="exactly one"):
         evaluate(data, payload)
+
+
+def test_always_passing_judge_misses_every_wrong_answer():
+    votes = []
+    for i in range(21):
+        key = str(i)
+        row = check(Case(id=key, input="", expected=True), Prediction(id=key, output=i < 19))
+        row.human_ok = row.output_ok
+        row.judge_ok = True if i < 20 else None
+        votes.append(row)
+    scores = calibrate(votes)
+    assert scores.precision == 0.95
+    assert scores.tpr == 1 and scores.tnr == 0
+    assert scores.fp == 1  # No decision on the last answer.
+    legacy = scores.model_dump(exclude={"tpr", "tnr"})
+    assert Calibration.model_validate(legacy) == scores
+    with pytest.raises(ValidationError, match="tnr"):
+        Calibration.model_validate({**legacy, "tnr": 1.0})
 
 
 def test_errors_and_incomplete_metrics():

@@ -35,10 +35,7 @@ def _text(value):
     return value if isinstance(value, str) else canonical(value)
 
 
-def _token_f1(case, prediction):
-    def tokens(value):
-        return Counter(re.findall(r"\w+", _text(value).casefold()))
-
+def _overlap(case, prediction, tokens):
     reference, actual = tokens(case.expected), tokens(prediction.output)
     total = reference.total() + actual.total()
     if not total:
@@ -46,6 +43,26 @@ def _token_f1(case, prediction):
     return 2 * (reference & actual).total() / total
 
 
+def _token_f1(case, prediction):
+    def tokens(value):
+        return Counter(re.findall(r"\w+", _text(value).casefold()))
+
+    return _overlap(case, prediction, tokens)
+
+
+def _token_f1_v2(case, prediction):
+    # Serializing JSON as words loses types and associations between fields.
+    if not isinstance(case.expected, str) or not isinstance(prediction.output, str):
+        return float(canonical(case.expected) == canonical(prediction.output))
+
+    def tokens(value):
+        text = value.casefold().replace("−", "-")
+        return Counter(re.findall(r"[+-]?\d+(?:[.,]\d+)?(?:e[+-]?\d+)?%?|\w+", text))
+
+    return _overlap(case, prediction, tokens)
+
+
+register_metric("token-f1", "2", _token_f1_v2)
 register_metric("token-f1", "1", _token_f1)
 
 
@@ -175,6 +192,9 @@ def _bind(revision):
         return Evaluator(
             *identity, 1.0, judge=Ollama(model=config.model, rubric=config.rubric)
         )
+    # Old zero-threshold revisions stay readable, but cannot grade new runs.
+    if config.threshold == 0:
+        raise ValueError("Evaluator threshold must be greater than zero.")
     if isinstance(config, PythonMetric):
         metric = _metrics.get((config.metric, config.metric_version))
         if metric is None:

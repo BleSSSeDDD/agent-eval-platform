@@ -2,8 +2,9 @@
 
 import json
 
-from .core import case_fingerprint, comparable
-from .models import Calibration, Report, Result
+from .core import calibration_from_counts, case_fingerprint, comparable
+from .diagnostics import differences as vacancy_differences
+from .models import Report, Result
 
 
 def create_index_tables(sql):
@@ -86,16 +87,7 @@ def progress(sql, key):
         (key,),
     ).fetchall()
     counts = {(human, judge): n for human, judge, n in rows}
-    tp, fp, tn, fn = (counts.get(pair, 0) for pair in [(1, 1), (0, 1), (0, 0), (1, 0)])
-    return sum(counts.values()), Calibration(
-        tp=tp,
-        fp=fp,
-        tn=tn,
-        fn=fn,
-        precision=tp / (tp + fp) if tp + fp else None,
-        recall=tp / (tp + fn) if tp + fn else None,
-        f1=2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,
-    )
+    return sum(counts.values()), calibration_from_counts(counts)
 
 
 def result_with_label(body, label):
@@ -110,6 +102,8 @@ FILTERS = {
     "Unlabelled": "l.human_ok IS NULL AND r.model_error=0",
     "Model error": "r.model_error=1",
     "Judge error": "r.judge_error=1",
+    "False pass": "l.human_ok=0 AND r.judge_ok=1",
+    "False fail": "l.human_ok=1 AND r.judge_ok=0",
     "Improved": "r.scored=1 AND b.scored=1 AND r.passed=1 AND b.passed=0",
     "Regression": "r.scored=1 AND b.scored=1 AND r.passed=0 AND b.passed=1",
 }
@@ -194,6 +188,7 @@ def page(sql, key, *, offset, limit, filter, q, baseline_id, focus, compact=Fals
                 section[name] = [cid for cid in ids if cid in visible]
     return {
         "report": report,
+        "differences": vacancy_differences(report["results"]),
         "comparison": comparison,
         "matched": matched,
         "labelled": labelled,
