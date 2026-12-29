@@ -5,7 +5,8 @@ from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from .models import Call, Case, Prediction
+from . import sdk
+from .models import Case, Prediction
 
 JOBS = {
     "go-1": {"skill": "Go", "city": "Kazan", "company": "Beacon"},
@@ -26,44 +27,48 @@ def details(job_id: str) -> dict:
     return JOBS[job_id]
 
 
+# Only these built-in fixture tools opt in to retaining their JSON returns.
+_search = sdk.tool(search, capture_output=True)
+_details = sdk.tool(details, capture_output=True)
+
+
 class State(TypedDict, total=False):
     query: dict
     version: str
     matches: list[str]
     output: dict
-    calls: list[Call]
 
 
 def find(state: State) -> dict:
-    args = state["query"].copy()
-    if state["version"] == "v1":
-        args.pop("city", None)
-    return {"matches": search(**args), "calls": [Call(name="search", arguments=args)]}
+    with sdk.span("Find vacancies"):
+        args = state["query"].copy()
+        if state["version"] == "v1":
+            args.pop("city", None)
+        return {"matches": _search(**args)}
 
 
 def inspect_first(state: State) -> dict:
-    args = {"job_id": state["matches"][0]}
-    return {
-        "output": details(**args),
-        "calls": [*state["calls"], Call(name="details", arguments=args)],
-    }
+    with sdk.span("Inspect first match"):
+        return {"output": _details(job_id=state["matches"][0])}
 
 
 graph = StateGraph(State)
 graph.add_edge(START, "find")
 graph.add_node("find", find)
 graph.add_node("details", inspect_first)
-graph.add_conditional_edges("find", lambda state: "details" if state["matches"] else END)
+graph.add_conditional_edges(
+    "find", lambda state: "details" if state["matches"] else END
+)
 graph.add_edge("details", END)
 agent = graph.compile()
 
 
 def predict(case: Case, version: str) -> Prediction:
     start = perf_counter()
-    state = agent.invoke({"query": case.input, "version": version})
-    return Prediction(
+    with sdk._recording("Vacancy search") as trace:
+        state = agent.invoke({"query": case.input, "version": version})
+    return trace.prediction(
         id=case.id,
         output=state.get("output"),
-        calls=state["calls"],
         latency_ms=(perf_counter() - start) * 1000,
     )
