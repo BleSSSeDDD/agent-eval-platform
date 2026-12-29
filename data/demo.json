@@ -1,0 +1,86 @@
+[
+  {
+    "id": "by-skill",
+    "input": {
+      "skill": "Python"
+    },
+    "expected": {
+      "skill": "Python",
+      "city": "Tomsk",
+      "company": "Sail"
+    },
+    "calls": [
+      {
+        "name": "search",
+        "arguments": {
+          "skill": "Python"
+        }
+      },
+      {
+        "name": "details",
+        "arguments": {
+          "job_id": "qa-1"
+        }
+      }
+    ]
+  },
+  {
+    "id": "by-city",
+    "input": {
+      "skill": "Go",
+      "city": "Samara"
+    },
+    "expected": {
+      "skill": "Go",
+      "city": "Samara",
+      "company": "Orbit"
+    },
+    "calls": [
+      {
+        "name": "search",
+        "arguments": {
+          "skill": "Go",
+          "city": "Samara"
+        }
+      },
+      {
+        "name": "details",
+        "arguments": {
+          "job_id": "go-2"
+        }
+      }
+    ]
+  },
+  {
+    "id": "no-match",
+    "input": {
+      "skill": "Go",
+      "city": "Tomsk"
+    },
+    "expected": null,
+    "calls": [
+      {
+        "name": "search",
+        "arguments": {
+          "skill": "Go",
+          "city": "Tomsk"
+        }
+      }
+    ]
+  },
+  {
+    "id": "no-detail",
+    "input": {
+      "skill": "Rust"
+    },
+    "expected": null,
+    "calls": [
+      {
+        "name": "search",
+        "arguments": {
+          "skill": "Rust"
+        }
+      }
+    ]
+  }
+]

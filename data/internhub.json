@@ -1,0 +1,89 @@
+[
+  {
+    "id": "single",
+    "input": "Компания Маяк открыла набор на стажировку. Должность: Стажёр Go. Город: Казань. Стек: Go, PostgreSQL. Зарплата от 65000 рублей в месяц. Заявки до 2027-05-10.",
+    "match": "vacancies",
+    "expected": [
+      {
+        "company_name": "Маяк",
+        "position_name": "Стажёр Go",
+        "tech_stack": [
+          "Go",
+          "PostgreSQL"
+        ],
+        "min_salary": 65000,
+        "location": "Казань",
+        "application_deadline": "2027-05-10"
+      }
+    ]
+  },
+  {
+    "id": "unspecified",
+    "input": "Компания Парус приглашает на стажировку. Должность: Стажёр QA. Город: Томск. Стек: Python, pytest. Опыт работы не требуется. Последний день подачи заявки — 2027-03-31.",
+    "match": "vacancies",
+    "expected": [
+      {
+        "company_name": "Парус",
+        "position_name": "Стажёр QA",
+        "tech_stack": [
+          "Python",
+          "pytest"
+        ],
+        "min_salary": 0,
+        "location": "Томск",
+        "application_deadline": "2027-03-31"
+      }
+    ]
+  },
+  {
+    "id": "two-tracks",
+    "input": "Компания Спектр. Открыты две стажировки в Москве. 1. Стажёр Backend. Стек: Java, Kafka. Зарплата от 70000 до 85000 рублей. 2. Стажёр Frontend. Стек: TypeScript, React. Зарплата от 60000 до 75000 рублей.",
+    "match": "vacancies",
+    "expected": [
+      {
+        "company_name": "Спектр",
+        "position_name": "Стажёр Backend",
+        "tech_stack": [
+          "Java",
+          "Kafka"
+        ],
+        "min_salary": 70000,
+        "location": "Москва"
+      },
+      {
+        "company_name": "Спектр",
+        "position_name": "Стажёр Frontend",
+        "tech_stack": [
+          "TypeScript",
+          "React"
+        ],
+        "min_salary": 60000,
+        "location": "Москва"
+      }
+    ]
+  },
+  {
+    "id": "no-openings",
+    "input": "Компания Вектор. Стажировок сейчас нет. Ищем разработчика на полную ставку с опытом от пяти лет. Стек: C++, Linux. Город: Тула. Зарплата от 250000 рублей.",
+    "match": "vacancies",
+    "expected": []
+  },
+  {
+    "id": "no-salary",
+    "input": "Компания Орбита. Должность: Стажёр аналитик. Город: Самара. Стек: SQL, Excel. Длительность стажировки 3 месяца. Компенсация питания 5000 рублей в месяц. Принимаем заявки до 2027-07-01.",
+    "match": "vacancies",
+    "expected": [
+      {
+        "company_name": "Орбита",
+        "position_name": "Стажёр аналитик",
+        "tech_stack": [
+          "SQL",
+          "Excel"
+        ],
+        "min_salary": 0,
+        "location": "Самара",
+        "application_deadline": "2027-07-01"
+      }
+    ]
+  }
+]

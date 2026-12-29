@@ -1,0 +1,124 @@
+[
+  {
+    "id": "single",
+    "output": [
+      {
+        "company_name": "Маяк",
+        "position_name": "Стажёр Go",
+        "tech_stack": [
+          "Go",
+          "PostgreSQL"
+        ],
+        "min_salary": 65000,
+        "location": "Казань",
+        "application_deadline": ""
+      }
+    ],
+    "input_tokens": 636,
+    "output_tokens": 120,
+    "latency_ms": 12384,
+    "cost_usd": 0
+  },
+  {
+    "id": "unspecified",
+    "output": [
+      {
+        "company_name": "Parus",
+        "position_name": "Стажёр QA",
+        "tech_stack": [
+          "Python",
+          "pytest"
+        ],
+        "min_salary": 0,
+        "location": "Томск",
+        "application_deadline": ""
+      }
+    ],
+    "input_tokens": 631,
+    "output_tokens": 117,
+    "latency_ms": 6687,
+    "cost_usd": 0
+  },
+  {
+    "id": "two-tracks",
+    "output": [
+      {
+        "company_name": "Спектр",
+        "position_name": "Стажёр Backend",
+        "tech_stack": [
+          "Java",
+          "Kafka"
+        ],
+        "min_salary": 70000,
+        "location": "Москва",
+        "application_deadline": ""
+      },
+      {
+        "company_name": "Спектр",
+        "position_name": "Стажёр Frontend",
+        "tech_stack": [
+          "TypeScript",
+          "React"
+        ],
+        "min_salary": 60000,
+        "location": "Москва",
+        "application_deadline": ""
+      }
+    ],
+    "input_tokens": 653,
+    "output_tokens": 296,
+    "latency_ms": 14296,
+    "cost_usd": 0
+  },
+  {
+    "id": "no-openings",
+    "output": [
+      {
+        "company_name": "Vector",
+        "position_name": "разработчик",
+        "tech_stack": [
+          "C++",
+          "Linux"
+        ],
+        "min_salary": 250000,
+        "location": "Тула",
+        "application_deadline": ""
+      }
+    ],
+    "input_tokens": 625,
+    "output_tokens": 118,
+    "latency_ms": 5915,
+    "cost_usd": 0
+  },
+  {
+    "id": "no-salary",
+    "output": [
+      {
+        "company_name": "Orbit",
+        "position_name": "Стажёр-аналитик",
+        "tech_stack": [
+          "...",
+          "..."
+        ],
+        "min_salary": 0,
+        "location": "город или удаленно",
+        "application_deadline": ""
+      },
+      {
+        "company_name": "...",
+        "position_name": "...",
+        "tech_stack": [
+          "...",
+          "..."
+        ],
+        "min_salary": 0,
+        "location": "...",
+        "application_deadline": ""
+      }
+    ],
+    "input_tokens": 641,
+    "output_tokens": 204,
+    "latency_ms": 9494,
+    "cost_usd": 0
+  }
+]

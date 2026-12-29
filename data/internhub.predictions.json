@@ -1,0 +1,79 @@
+[
+  {
+    "id": "single",
+    "output": [
+      {
+        "company_name": "Маяк",
+        "position_name": "Стажёр Go",
+        "tech_stack": [
+          "Go",
+          "PostgreSQL"
+        ],
+        "min_salary": 65000,
+        "location": "Казань",
+        "application_deadline": "2027-05-10"
+      }
+    ]
+  },
+  {
+    "id": "unspecified",
+    "output": [
+      {
+        "company_name": "Парус",
+        "position_name": "Стажёр QA",
+        "tech_stack": [
+          "Python",
+          "pytest"
+        ],
+        "min_salary": 0,
+        "location": "Томск",
+        "application_deadline": "2027-03-31"
+      }
+    ]
+  },
+  {
+    "id": "two-tracks",
+    "output": [
+      {
+        "company_name": "Спектр",
+        "position_name": "Стажёр Backend",
+        "tech_stack": [
+          "Java",
+          "Kafka"
+        ],
+        "min_salary": 70000,
+        "location": "Москва"
+      },
+      {
+        "company_name": "Спектр",
+        "position_name": "Стажёр Frontend",
+        "tech_stack": [
+          "TypeScript",
+          "React"
+        ],
+        "min_salary": 60000,
+        "location": "Москва"
+      }
+    ]
+  },
+  {
+    "id": "no-openings",
+    "output": []
+  },
+  {
+    "id": "no-salary",
+    "output": [
+      {
+        "company_name": "Орбита",
+        "position_name": "Стажёр аналитик",
+        "tech_stack": [
+          "SQL",
+          "Excel"
+        ],
+        "min_salary": 0,
+        "location": "Самара",
+        "application_deadline": "2027-07-01"
+      }
+    ]
+  }
+]

@@ -1,0 +1,6 @@
+*
+!agent_eval/
+!data/
+!requirements*.txt
+!web/
+**/__pycache__

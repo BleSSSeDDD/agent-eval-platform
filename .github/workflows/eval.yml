@@ -1,0 +1,45 @@
+name: Agent evaluations
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: local
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt -r requirements-integrations.txt
+      - run: ruff check agent_eval tests
+      - run: python -m pytest -q
+        env:
+          TEST_POSTGRES_URL: postgresql://postgres:local@127.0.0.1:5432/postgres
+      - name: Evaluate the current policy and extraction contract
+        run: |
+          mkdir -p reports
+          python -m agent_eval run --version v1 --min-pass 0 --report reports/v1.json
+          python -m agent_eval run --version v2 --baseline reports/v1.json --report reports/v2.json >> "$GITHUB_STEP_SUMMARY"
+          python -m agent_eval run --dataset data/internhub.json --predictions data/internhub.predictions.json --report reports/internhub.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evaluation-reports
+          path: reports/*.json
+          if-no-files-found: ignore
