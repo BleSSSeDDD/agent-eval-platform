@@ -250,5 +250,6 @@ $('jsonl').onclick = () => download('sessions.jsonl',subset().map(row => {
   return JSON.stringify(current ? {...row, reevaluation:current} : row);
 }).join('\n') + '\n');
 $('reset').onclick = () => load(sample(), 'Synthetic workspace');
-$('reset').click();
+load(sample(), 'Synthetic workspace');
 setupLibrary(() => rows, load);
+document.querySelector('main').inert = false;

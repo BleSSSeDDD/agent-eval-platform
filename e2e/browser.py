@@ -149,6 +149,7 @@ def test_static_session_import_and_interval(tmp_path):
         page.goto("/agent-eval-platform/")
         expect(page.get_by_role("region", name="Run history")).to_be_visible()
         page.get_by_role("link", name="Sessions").click()
+        expect(page.locator("#sessions button").first).to_be_visible()
         with page.expect_file_chooser() as picker:
             page.get_by_role("button", name="Import sessions").click()
         picker.value.set_files(dataset)
@@ -182,6 +183,7 @@ def test_revised_import_without_pair_ids(tmp_path):
 
     with visit(StaticFiles(directory=tmp_path / "site", html=True)) as page:
         page.goto("/research.html")
+        expect(page.locator("#sessions button").first).to_be_visible()
         page.locator("#file").set_input_files(dataset)
         expect(page.get_by_label("Evaluation")).to_have_value("revisions")
         expect(page.get_by_label("Candidate")).to_be_disabled()
