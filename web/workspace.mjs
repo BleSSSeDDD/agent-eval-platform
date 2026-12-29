@@ -105,14 +105,20 @@ export async function mount(root, {api, html, notify, signal, config}) {
       </form>` : ''}
       <span class="error" role="alert"></span>`;
     function change(button, name, role) {
+      if (button.disabled) return;
       const options = role ? {method:'PUT',body:{role}} : {method:'DELETE'};
+      // Each response replaces the whole list. Keep writes in order across rows.
+      const controls = panel.querySelectorAll('button:enabled, select:enabled');
+      for (const control of controls) control.disabled = true;
       run(button,async () => {
         const result = await api('workspace/members/' + encodeURIComponent(name), options);
         if (!signal.aborted) {
           membersPanel(result);
           await refresh();
         }
-      },panel.querySelector('[role=alert]'));
+      },panel.querySelector('[role=alert]')).finally(() => {
+        for (const control of controls) control.disabled = false;
+      });
     }
     const form = panel.querySelector('form');
     if (form) form.onsubmit = e => {

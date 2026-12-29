@@ -99,13 +99,49 @@ def test_workspace_access_after_membership_changes(workspace):
     role = page.get_by_label("reader role")
     expect(role).to_have_value("viewer")
     role.select_option("reviewer")
-    page.get_by_role("button", name="Save", exact=True).click()
-    expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+    save = page.get_by_role("button", name="Save", exact=True)
+    remove = page.get_by_role("button", name="Remove")
+    # Hold the role update in flight so a fast local server cannot hide the race.
+    endpoint = "**/api/workspace/members/reader"
+    pending = []
+    page.route(endpoint, pending.append, times=1)
+    with page.expect_request(endpoint):
+        save.click()
+    expect(remove).to_be_disabled()
+    expect(role).to_be_disabled()
+    with page.expect_response(endpoint) as updated:
+        pending.pop().continue_()
+    assert updated.value.ok
+    expect(role).to_be_enabled()
+    expect(save).to_be_disabled()
     expect(role).to_have_value("reviewer")
     page.once("dialog", lambda dialog: dialog.accept())
-    page.get_by_role("button", name="Remove").click()
+    with page.expect_response(endpoint) as removed:
+        remove.click()
+    assert removed.value.ok
     expect(role).to_have_count(0)
     expect(page.get_by_role("button", name="Add member")).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("button", name="Add member")).to_be_visible()
+    expect(role).to_have_count(0)
+
+
+def test_failed_membership_change_can_be_retried(workspace):
+    page, users = workspace
+    login(page, "owner", users["owner"])
+    add = page.get_by_role("button", name="Add member")
+    page.route(
+        "**/api/workspace/members/reader",
+        lambda route: route.fulfill(status=503, json={"detail": "Save failed"}),
+        times=1,
+    )
+    add.click()
+    members = page.get_by_role("region", name="Members")
+    expect(members.get_by_role("alert")).to_have_text("Save failed")
+    expect(members.get_by_label("Account")).to_be_enabled()
+    expect(add).to_be_enabled()
+    add.click()
+    expect(page.get_by_label("reader role")).to_have_value("viewer")
 
 
 def test_signout_clears_another_tab(workspace):
