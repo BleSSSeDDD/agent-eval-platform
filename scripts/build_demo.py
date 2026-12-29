@@ -47,7 +47,11 @@ def build(target: Path):
     copytree(ROOT / "web", target, dirs_exist_ok=True)
     index = target / "index.html"
     html = index.read_text(encoding="utf-8").replace('<html lang="en">', '<html lang="en" data-demo>')
-    index.write_text(html, encoding="utf-8")
+    local_link = '<a class="local-only" href="./studio.html">Studio</a>'
+    index.write_text(html.replace(local_link, ""), encoding="utf-8")
+    research = target / "research.html"
+    research.write_text(research.read_text(encoding="utf-8").replace(local_link, ""), encoding="utf-8")
+    (target / "studio.html").unlink(missing_ok=True)
     (target / "demo.json").write_text(json.dumps(snapshot(), ensure_ascii=False), encoding="utf-8")
 
 
