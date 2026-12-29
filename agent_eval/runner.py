@@ -4,7 +4,7 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from time import perf_counter
 from typing import Literal
@@ -12,7 +12,7 @@ from typing import Literal
 import httpx
 from pydantic import Field, TypeAdapter
 
-from .core import validate_baseline
+from .core import preflight
 from .models import Case, Dataset, Key, Model, Name, Prediction, Report
 from .numbers import checked_json
 
@@ -44,17 +44,18 @@ class Runner:
         return result
 
     def predict(self, case: Case) -> Prediction:
-        return asyncio.run(self.apredict(case))
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.apredict(case))
+        raise RuntimeError("use await runner.apredict() inside an event loop")
 
     def preflight(
-        self, dataset: Dataset, baseline: Report | None = None, judge=None
+        self, dataset: Dataset, baseline: Report | None = None, judge=None, *, evaluator=None
     ) -> None:
         if self.kind == "demo" and dataset.id != "demo":
             raise ValueError("demo runners require the demo dataset")
-        if not judge and any(case.match == "judge" for case in dataset.cases):
-            raise ValueError("enable a configured Ollama judge for this run")
-        if baseline:
-            validate_baseline(dataset.cases, judge.model if judge else None, baseline)
+        preflight(dataset, baseline, judge, evaluator)
 
     async def batch(
         self, dataset: Dataset, baseline: Report | None = None, judge=None
@@ -68,6 +69,12 @@ class _Endpoint(Model):
     url: str
     timeout_s: float = Field(default=30, gt=0, le=300)
     token_env: str | None = Field(default=None, pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+
+
+@cache
+def _trust_store():
+    # Reading the platform trust store per case distorts both timeouts and p95.
+    return httpx.create_ssl_context(trust_env=False)
 
 
 async def _http(case: Case, *, endpoint: _Endpoint) -> Prediction:
@@ -84,7 +91,7 @@ async def _http(case: Case, *, endpoint: _Endpoint) -> Prediction:
     async with (
         asyncio.timeout(endpoint.timeout_s),
         httpx.AsyncClient(
-            timeout=endpoint.timeout_s, trust_env=False, follow_redirects=False
+            timeout=endpoint.timeout_s, verify=_trust_store(), trust_env=False, follow_redirects=False
         ) as client,
         client.stream(
             "POST",
@@ -146,6 +153,7 @@ def runners() -> dict[str, Runner]:
                 or url.fragment
             ):
                 raise ValueError
+            _trust_store()
             available[key] = Runner(
                 endpoint.version, "http", partial(_http, endpoint=endpoint)
             )

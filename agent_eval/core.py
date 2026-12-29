@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 from pydantic import ValidationError
 
+from .integrity import validate_usage
 from .models import (
     Calibration,
     Case,
@@ -70,10 +71,16 @@ def deterministic(case: Case, prediction: Prediction) -> tuple[bool | None, bool
     return output_ok, calls_ok
 
 
-def check(case: Case, prediction: Prediction, judge=None) -> Result:
+def check(case: Case, prediction: Prediction, judge=None, *, evaluator=None) -> Result:
     output_ok, calls_ok = deterministic(case, prediction)
-    judge_ok = judge_error = reason = None
-    if judge and prediction.error is None:
+    judge_ok = judge_error = reason = score = None
+    if evaluator and prediction.error is None:
+        try:
+            score, reason = evaluator.score(case, prediction)
+            judge_ok = score >= evaluator.threshold
+        except Exception:  # noqa: BLE001 - never disclose third-party exceptions or inputs
+            judge_error = "Evaluator failed. Check the selected model or metric."
+    elif judge and prediction.error is None:
         try:
             verdict = judge(case, prediction)
             judge_ok, reason = verdict.passed, verdict.reason
@@ -82,8 +89,9 @@ def check(case: Case, prediction: Prediction, judge=None) -> Result:
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             judge_error = f"Ollama judge failed ({type(exc).__name__})"
 
-    # A model's opinion cannot override a deterministic check.
-    correct = judge_ok if case.match == "judge" else output_ok
+    # An explicit evaluator replaces the output criterion. An advisory judge
+    # never overrides deterministic checks. Tool expectations always apply.
+    correct = judge_ok if evaluator or case.match == "judge" else output_ok
     return Result(
         case=case.model_copy(deep=True),
         prediction=prediction.model_copy(deep=True),
@@ -91,6 +99,8 @@ def check(case: Case, prediction: Prediction, judge=None) -> Result:
         calls_ok=calls_ok,
         judge_ok=judge_ok,
         judge_error=judge_error,
+        evaluator_id=evaluator.id if evaluator else None,
+        metric_score=score,
         reason=reason,
         error=prediction.error,
         passed=correct is True and calls_ok is not False,
@@ -114,10 +124,18 @@ def calibrate(results: list[Result]) -> Calibration:
 
 def comparable(result: Result) -> bool:
     # A missing advisory judgement does not invalidate an exact check.
-    return result.error is None and (result.case.match != "judge" or result.judge_ok is not None)
+    required = result.evaluator_id is not None or result.case.match == "judge"
+    return result.error is None and (not required or result.judge_ok is not None)
 
 
-def validate_baseline(cases: list[Case], judge_model: str | None, baseline: Report) -> None:
+def validate_baseline(
+    cases: list[Case], judge_model: str | None, baseline: Report, evaluator_id: str | None = None
+) -> None:
+    if evaluator_id != baseline.evaluator_id:
+        raise ValueError("comparison requires identical evaluator versions")
+    metadata = (baseline.evaluator_threshold, baseline.evaluator_name, baseline.evaluator_version)
+    if any((value is None) != (evaluator_id is None) for value in metadata):
+        raise ValueError("inconsistent baseline evaluator")
     if (
         judge_model != baseline.judge_model
         or len(cases) != len(baseline.results)
@@ -130,15 +148,19 @@ def validate_baseline(cases: list[Case], judge_model: str | None, baseline: Repo
     # without running an agent or asking the judge a second time.
     for row in baseline.results:
         output, calls = deterministic(row.case, row.prediction)
-        correct = row.judge_ok if row.case.match == "judge" else output
-        judged = judge_model is not None and row.error is None
+        correct = row.judge_ok if evaluator_id or row.case.match == "judge" else output
+        judged = (judge_model is not None or evaluator_id is not None) and row.error is None
+        has_score = evaluator_id is not None and row.judge_ok is not None
         if (
             row.case.id != row.prediction.id
+            or row.evaluator_id != evaluator_id
+            or has_score != (row.metric_score is not None)
+            or (has_score and (row.metric_score >= baseline.evaluator_threshold) != row.judge_ok)
             or row.error != row.prediction.error
             or row.output_ok != output
             or row.calls_ok != calls
             or row.passed != (correct is True and calls is not False)
-            or (row.case.match == "judge" and judge_model is None)
+            or (row.case.match == "judge" and judge_model is None and evaluator_id is None)
             or judged != (row.judge_ok is not None or row.judge_error is not None)
             or (row.judge_error is not None and row.judge_ok is not None)
         ):
@@ -160,6 +182,7 @@ def validate_baseline(cases: list[Case], judge_model: str | None, baseline: Repo
         baseline.pass_rate < baseline.min_pass or errors or baseline.regressions
     ):
         raise ValueError("inconsistent baseline gate")
+    validate_usage(baseline)
 
 
 def _difference(results: list[Result], baseline: Report) -> Comparison:
@@ -177,8 +200,12 @@ def _difference(results: list[Result], baseline: Report) -> Comparison:
     return changes
 
 
-def compare(results: list[Result], judge_model: str | None, baseline: Report) -> Comparison:
-    validate_baseline([r.case for r in results], judge_model, baseline)
+def compare(
+    results: list[Result], judge_model: str | None, baseline: Report, evaluator_id: str | None = None
+) -> Comparison:
+    if any(r.evaluator_id != evaluator_id for r in results):
+        raise ValueError("inconsistent evaluator versions")
+    validate_baseline([r.case for r in results], judge_model, baseline, evaluator_id)
     return _difference(results, baseline)
 
 
@@ -220,21 +247,38 @@ def usage(predictions: list[Prediction]) -> dict:
     }
 
 
-def evaluate(
-    dataset: Dataset, request: RunInput, baseline: Report | None = None, judge=None
-) -> Report:
-    if request.judge != (judge is not None) or (
-        not judge and any(case.match == "judge" for case in dataset.cases)
-    ):
+def preflight(dataset: Dataset, baseline: Report | None, judge=None, evaluator=None):
+    if evaluator and judge:
+        raise ValueError("choose either an evaluator or the default judge")
+    if not judge and not evaluator and any(case.match == "judge" for case in dataset.cases):
         raise ValueError("enable a configured Ollama judge for this run")
+    model = evaluator.model if evaluator else judge.model if judge else None
+    if baseline:
+        if baseline.dataset_id != dataset.id:
+            raise ValueError("comparison requires identical cases and dataset IDs")
+        validate_baseline(dataset.cases, model, baseline, evaluator.id if evaluator else None)
+        if evaluator and (
+            baseline.evaluator_threshold != evaluator.threshold
+            or baseline.evaluator_name != evaluator.name
+            or baseline.evaluator_version != evaluator.version
+        ):
+            raise ValueError("inconsistent baseline evaluator metadata")
+    return model
+
+
+def evaluate(
+    dataset: Dataset, request: RunInput, baseline: Report | None = None, judge=None, *, evaluator=None
+) -> Report:
+    if request.judge != (judge is not None):
+        raise ValueError("enable a configured Ollama judge for this run")
+    if request.evaluator_id != (evaluator.id if evaluator else None):
+        raise ValueError("request and evaluator IDs differ")
 
     if request.dataset_id != dataset.id:
         raise ValueError("request and dataset IDs differ")
     if request.baseline_id and (not baseline or request.baseline_id != baseline.id):
         raise ValueError("request and baseline IDs differ")
-    model = judge.model if judge else None
-    if baseline:
-        validate_baseline(dataset.cases, model, baseline)
+    model = preflight(dataset, baseline, judge, evaluator)
 
     if request.predictions is None:
         if dataset.id != "demo" or request.version not in {"v1", "v2"}:
@@ -246,7 +290,30 @@ def evaluate(
         items = request.predictions
 
     by_id = match_predictions(dataset.cases, items)
-    results = [check(case, by_id[case.id], judge) for case in dataset.cases]
+    results = [check(case, by_id[case.id], judge, evaluator=evaluator) for case in dataset.cases]
+    return assemble_report(dataset, request, baseline, model, results, evaluator=evaluator)
+
+
+def assemble_report(
+    dataset: Dataset,
+    request: RunInput,
+    baseline: Report | None,
+    model: str | None,
+    results: list[Result],
+    *,
+    evaluator=None,
+) -> Report:
+    """Summarize checked cases after preflight, without invoking the judge again."""
+    if len(results) != len(dataset.cases) or any(
+        case.id != result.case.id or case.id != result.prediction.id
+        for case, result in zip(dataset.cases, results, strict=True)
+    ):
+        raise ValueError("checked results must follow dataset order")
+    if request.evaluator_id != (evaluator.id if evaluator else None) or any(
+        row.evaluator_id != request.evaluator_id for row in results
+    ):
+        raise ValueError("inconsistent evaluator versions")
+    items = [result.prediction for result in results]
     passed = sum(item.passed for item in results)
     errors = sum(item.error is not None or item.judge_error is not None for item in results)
     rate = passed / len(results)
@@ -266,6 +333,10 @@ def evaluate(
         errors=errors,
         gate_passed=rate >= request.min_pass and not diff.regressions and not errors,
         judge_model=model,
+        evaluator_id=request.evaluator_id,
+        evaluator_name=evaluator.name if evaluator else None,
+        evaluator_version=evaluator.version if evaluator else None,
+        evaluator_threshold=evaluator.threshold if evaluator else None,
         results=results,
         calibration=calibrate(results),
         baseline_id=baseline.id if baseline else None,

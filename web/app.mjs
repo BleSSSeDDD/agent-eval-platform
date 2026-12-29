@@ -6,7 +6,7 @@ import {
 const $ = selector => document.querySelector(selector);
 const main = $('#main'), modal = $('#modal');
 const demo = document.documentElement.hasAttribute('data-demo');
-let config, datasets, runs, generation = 0, page = 0, displayed, timer;
+let evaluators = [], config, datasets, runs, generation = 0, page = 0, displayed, timer;
 let writes = Promise.resolve();
 const pageSize = 50;
 const byId = (rows, key) => rows.find(row => row.id === key);
@@ -75,9 +75,9 @@ async function load() {
       datasets = fixture.datasets.map(d => ({ ...d, count: d.cases.length }));
       runs = fixture.runs;
     } else {
-      const state = await Promise.all(['config', 'datasets', 'runs'].map(path => api(path)));
+      const state = await Promise.all(['config', 'datasets', 'runs', 'evaluators'].map(path => api(path)));
       if (n !== generation) return;
-      [config, datasets, runs] = state;
+      [config, datasets, runs, evaluators] = state;
     }
     $('#environment').innerHTML = demo
       ? html`<span class="status">Public demo</span><a href="https://github.com/BleSSSeDDD/agent-eval-platform">GitHub ↗</a>`
@@ -291,11 +291,12 @@ function inspect(view, frame, focus) {
   view.frame = frame;
   view.baseline ??= report.baseline_id ?? '';
   const choices = runs.filter(r => r.id !== report.id && r.dataset_id === report.dataset_id &&
-    r.judge_model === report.judge_model);
+    r.judge_model === report.judge_model && (r.evaluator_id ?? null) === (report.evaluator_id ?? null));
   const errors = report.model_errors ?? report.results.filter(r => r.error).length;
   const fields = [['Cases passed', `${report.passed} / ${report.total}`], ['Threshold', percent(report.min_pass)],
     ['Model errors', errors], ['Mean time', ms(report.avg_latency_ms)]];
-  if (report.judge_model) fields.push(['Judge errors', report.judge_errors ?? report.results.filter(r => r.judge_error).length]);
+  if (report.evaluator_id) fields.push(['Evaluator', report.evaluator_name + ' · v' + report.evaluator_version]);
+  if (report.judge_model || report.evaluator_id) fields.push(['Judge errors', report.judge_errors ?? report.results.filter(r => r.judge_error).length]);
   if (report.scored != null && report.scored !== report.total) fields.push(['Scored', report.scored + ' / ' + report.total]);
   if (diff) {
     const excluded = diff.counts?.excluded ?? diff.excluded?.length;
@@ -307,7 +308,7 @@ function inspect(view, frame, focus) {
     fields.push(['Tokens in / out', `${report.input_tokens ?? '—'} / ${report.output_tokens ?? '—'}`]);
   }
   if (report.cost_usd != null) fields.push(['Cost', cost(report.cost_usd)]);
-  const filters = ['All', 'Failed', 'Unlabelled', 'Model error', ...(report.judge_model ? ['Judge error'] : []),
+  const filters = ['All', 'Failed', 'Unlabelled', 'Model error', ...(report.judge_model || report.evaluator_id ? ['Judge error'] : []),
     ...(diff ? ['Improved', 'Regression'] : [])];
   $('#report').innerHTML = html`<div class="title-row">
     <div class="tools"><h2>${name(report.dataset_id)}</h2>${badge(report.version)}<small class="mono muted">${report.id.slice(0, 8)}</small></div>
@@ -317,10 +318,10 @@ function inspect(view, frame, focus) {
     <div class="panel">
       <dl class="stats">${fields.map(([title, value]) => html`<div><dt>${title}</dt><dd>${value}</dd></div>`)}</dl>
       ${!report.gate_passed ? html`<p class="note">Recorded gate · ${badge(gateReason(report), 'red')}</p>` : ''}
-      ${report.judge_model ? html`<details class="case"><summary>Judge calibration · ${report.judge_model}</summary>
+      ${report.judge_model || report.evaluator_id ? html`<details class="case"><summary>Calibration · ${report.evaluator_name || report.judge_model}</summary>
         <dl id="calibration" class="stats">${calibration(report.calibration)}</dl></details>` : ''}
-      ${report.export_status === 'failed' ? html`<div class="note tools" id="trace-status">
-        Langfuse · ${report.export_error}<button id="retry" class="btn">Retry export</button></div>` : ''}
+      ${['failed','pending'].includes(report.export_status) ? html`<div class="note tools" id="trace-status">
+        Langfuse · ${report.export_error || 'Delivery unconfirmed. Verify receipt before retrying.'}<button id="retry" class="btn">Retry export</button></div>` : ''}
       ${demo && report.dataset_id === 'internhub'
         ? html`<p class="note">Recorded Ollama responses on five synthetic pages. Only the six evaluated fields are shown. Each page must match every field. Timings include model loading.</p>` : ''}
       ${(report.baseline_id ?? '') !== view.baseline ? html`<div class="note tools">
@@ -505,10 +506,11 @@ function detail(row, before, runId) {
       <div class="tools"><span class="muted">${timings.filter(Boolean).join(' · ')}</span>
       ${demo ? '' : html`<a href="./studio.html#traces?run=${runId}&case=${item.id}">Trace ↗</a>`}</div></div>
     <div class="tools checks">${badge(item.match)}
-    ${[['Output', row.output_ok], ['Tools', row.calls_ok], ['Judge', row.judge_ok]].map(([label, ok]) =>
+    ${[['Output', row.output_ok], ['Tools', row.calls_ok], [row.evaluator_id ? 'Evaluator' : 'Judge', row.judge_ok]].map(([label, ok]) =>
       ok == null ? '' : html`<span>${label} ${verdict(ok)}</span>`)}</div>
+    ${row.metric_score != null ? html`<p>Score · ${percent(row.metric_score)}</p>` : ''}
     ${errors(row)}
-    ${row.reason ? html`<p>Judge · ${row.reason}</p>` : ''}
+    ${row.reason ? html`<p>${row.evaluator_id ? 'Evaluator' : 'Judge'} · ${row.reason}</p>` : ''}
     <h3>Input</h3>${code(item.input)}
     <div class="split">
       <div><h3>Expected</h3>${code(item.expected)}</div>
@@ -535,6 +537,10 @@ function edit(datasetId) {
     ${isRun ? html`<label>Dataset<select name="dataset">${options(datasets, datasetId, d => name(d.id))}</select></label>
       <div class="split"><label>Version<input name="version" maxlength="100" required></label>
       <label>Minimum pass rate (%)<input type="number" name="threshold" min="0" max="100" step="any" value="100" required></label></div>
+      <label>Evaluator<select name="evaluator">
+        <option value="">Dataset rules</option>${options(evaluators.filter(item => item.available), null, item => item.name + ' · v' + item.version)}
+      </select></label>
+      <small class="muted" id="rule-hint" hidden>Replaces the output check. Required tool calls still apply.</small>
       ${config.judge_model ? html`<label><input type="checkbox" name="judge"> Judge with ${config.judge_model}</label>` : ''}
       <label>Baseline<select name="baseline"></select></label>
       ${config.langfuse ? html`<p>Langfuse tracing is enabled for this run.</p>` : ''}` :
@@ -552,7 +558,14 @@ function edit(datasetId) {
   if (isRun) {
     const baselines = () => {
       const model = field.judge?.checked ? config.judge_model : null;
-      const eligible = runs.filter(r => r.dataset_id === field.dataset.value && r.judge_model === model);
+      const evaluator = field.evaluator.value;
+      $('#rule-hint').hidden = !evaluator;
+      if (field.judge) {
+        field.judge.disabled = Boolean(evaluator);
+        if (evaluator) field.judge.checked = false;
+      }
+      const eligible = runs.filter(r => r.dataset_id === field.dataset.value &&
+        (r.evaluator_id || '') === evaluator && (evaluator || r.judge_model === model));
       field.baseline.innerHTML = html`<option value="">None</option>${options(eligible, null, label)}`;
     };
     const sync = () => {
@@ -564,6 +577,7 @@ function edit(datasetId) {
       baselines();
     };
     field.dataset.onchange = sync;
+    field.evaluator.onchange = baselines;
     if (field.judge) field.judge.onchange = baselines;
     sync();
   } else field.rows.required = true;
@@ -588,7 +602,7 @@ function edit(datasetId) {
       const rows = field.rows.value.trim();
       const metadata = isRun ? {
         dataset_id: field.dataset.value, version: field.version.value, min_pass: rateFromPercent(field.threshold.value),
-        baseline_id: field.baseline.value || null, judge: !!field.judge?.checked
+        baseline_id: field.baseline.value || null, judge: !!field.judge?.checked, evaluator_id: field.evaluator.value || null
       } : {name: field.title.value};
       const payload = rows ? encodeRows(metadata, isRun ? 'predictions' : 'cases', rows) : metadata;
       const saved = await api(isRun ? 'runs' : 'datasets', payload);

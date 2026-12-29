@@ -128,8 +128,15 @@ def page(sql, key, *, offset, limit, filter, q, baseline_id, focus, compact=Fals
     comparison = None
     if baseline_id:
         other, before = read_header(sql, baseline_id)
-        if other != fingerprint or report["judge_model"] != before["judge_model"]:
-            raise ValueError("comparison requires identical cases and judge model")
+        if (
+            other != fingerprint
+            or report["judge_model"] != before["judge_model"]
+            or report.get("evaluator_id") != before.get("evaluator_id")
+            or report.get("dataset_id") != before.get("dataset_id")
+        ):
+            raise ValueError(
+                "comparison requires identical cases, evaluator and judge model"
+            )
         base += " JOIN eval_results b ON b.case_id=r.case_id AND b.run_id=?"
         base += (
             " LEFT JOIN eval_labels bl ON bl.run_id=b.run_id AND bl.case_id=b.case_id"

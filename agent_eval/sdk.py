@@ -13,6 +13,7 @@ from time import perf_counter
 
 from .core import evaluate
 from .models import Call, Case, DatasetInput, Prediction, Report, RunInput
+from .numbers import checked_json
 from .runner import Runner
 from .store import Store, builtins, identify
 
@@ -26,6 +27,7 @@ class _Trace:
 
     def append(self, call: Call, latency_ms: float | None = None) -> int:
         # Parallel graph branches may share this context across worker threads.
+        checked_json(call.model_dump_json().encode())
         with self.lock:
             self.calls.append(call)
             self.times.append(latency_ms)
@@ -57,7 +59,9 @@ def record_usage(*, input_tokens=None, output_tokens=None, cost_usd=None) -> Non
             for key in ("input_tokens", "output_tokens", "cost_usd"):
                 value = getattr(metrics, key)
                 if value is not None:
-                    trace.usage[key] = trace.usage.get(key, 0) + value
+                    total = trace.usage.get(key, 0) + value
+                    Prediction(id="usage", output=None, **{key: total})
+                    trace.usage[key] = total
 
 
 def tool(function=None, *, name: str | None = None):
@@ -117,13 +121,15 @@ def python_runner(agent: Callable, version: str) -> Runner:
                 result = await asyncio.to_thread(agent, value)
             if inspect.isawaitable(result):
                 result = await result
-            return Prediction(
+            prediction = Prediction(
                 id=case.id,
                 output=result,
                 calls=trace.calls,
                 call_latencies_ms=trace.times,
                 **trace.usage,
             )
+            checked_json(prediction.model_dump_json().encode())
+            return prediction
         except Exception as exc:  # noqa: BLE001 - retain completed calls on agent failure
             return Prediction(
                 id=case.id,
@@ -157,6 +163,7 @@ async def arun(
         if isinstance(cases, DatasetInput)
         else DatasetInput(name=name, cases=cases)
     )
+    checked_json(source.model_dump_json().encode())
     dataset = identify(source, builtins())
     request = RunInput(
         dataset_id=dataset.id,

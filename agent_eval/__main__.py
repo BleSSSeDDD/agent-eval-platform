@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import importlib
+import os
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -63,8 +64,10 @@ def write_report(report: Report, path: Path) -> None:
 def local_agent(target: str):
     """Local CLI only. Never resolve Python imports from an API request."""
     module, separator, name = target.partition(":")
-    if not separator or not name.isidentifier() or not all(
-        part.isidentifier() for part in module.split(".")
+    if (
+        not separator
+        or not name.isidentifier()
+        or not all(part.isidentifier() for part in module.split("."))
     ):
         raise ValueError("use --agent module:callable")
     try:
@@ -74,8 +77,16 @@ def local_agent(target: str):
 
 
 def run(args) -> Report:
+    database = os.getenv("EVAL_SQLITE", "agent-eval.sqlite3")
+    protected = [Path(database + suffix) for suffix in ("", "-wal", "-shm", "-journal")]
+    protected.extend(
+        Path(os.environ[k])
+        for k in ("EVAL_RUNNERS_FILE", "EVAL_WORKSPACE_FILE", "EVAL_METRICS_FILE")
+        if os.getenv(k)
+    )
+    paths = [args.baseline, args.dataset, args.predictions, *protected]
     if args.report and args.report.resolve() in {
-        path.resolve() for path in (args.baseline, args.dataset, args.predictions) if path
+        path.resolve() for path in paths if path
     }:
         raise ValueError("use a separate output file for the report")
     export = validate_export()
@@ -94,6 +105,8 @@ def run(args) -> Report:
         if args.baseline
         else None
     )
+    if baseline and baseline.dataset_id != data.id:
+        raise ValueError("comparison requires identical cases and dataset IDs")
     runner = resolve(args.runner) if args.runner else None
     version = args.version or (runner.version if runner else None)
     if args.agent:

@@ -227,3 +227,43 @@ def test_http_enforces_total_deadline(tmp_path, monkeypatch):
     runner = configure(tmp_path, monkeypatch, timeout_s=0.01)
     item = runner.predict(Case(id="sample", input=None, expected=None))
     assert item.error == "Agent timed out"
+
+
+def test_output_cannot_replace_storage_or_registry(tmp_path, monkeypatch):
+    from agent_eval.__main__ import main
+
+    protected = tmp_path / "protected"
+    protected.write_text("unchanged")
+    for name in ("EVAL_SQLITE", "EVAL_RUNNERS_FILE"):
+        monkeypatch.setenv(name, str(protected))
+        assert main(["run", "--runner", "demo-v2", "--report", str(protected)]) == 2
+        assert protected.read_text() == "unchanged"
+
+
+def test_sdk_refuses_unsafe_floats():
+    from agent_eval import sdk
+
+    report = sdk.run(
+        lambda _: 1e20, [{"id": "a", "input": 0, "expected": "value"}], version="test"
+    )
+    assert report.errors == 1
+    assert not report.gate_passed
+
+
+def test_usage_and_trace_integrity():
+    from agent_eval import sdk
+    from agent_eval.numbers import checked_json
+
+    cases = [{"id": "a", "input": 0, "expected": "value"}]
+    original = sdk.run(lambda _: "value", cases, version="first")
+    wrong = original.model_copy(update={"cost_usd": 999.0})
+    with pytest.raises(ValueError, match="measurements"):
+        sdk.run(lambda _: "value", cases, version="second", baseline=wrong)
+
+    def large_float(_):
+        sdk.record_call("lookup", {"account": 1e20})
+        return "value"
+
+    result = sdk.run(large_float, cases, version="third")
+    assert result.errors == 1
+    checked_json(result.model_dump_json().encode())

@@ -99,6 +99,7 @@ class RunInput(Model):
     predictions: list[Prediction] | None = None
     min_pass: Rate = 1.0
     judge: bool = False
+    evaluator_id: Key | None = None
     baseline_id: Key | None = None
 
 
@@ -115,6 +116,8 @@ class Result(Model):
     calls_ok: bool | None
     judge_ok: bool | None
     judge_error: str | None = None
+    evaluator_id: Key | None = Field(default=None, exclude_if=lambda x: x is None)
+    metric_score: Rate | None = Field(default=None, exclude_if=lambda x: x is None)
     reason: str | None
     human_ok: bool | None = None
 
@@ -146,6 +149,10 @@ class Summary(Model):
     pass_rate: Rate
     gate_passed: bool
     judge_model: str | None
+    evaluator_id: Key | None = Field(default=None, exclude_if=lambda x: x is None)
+    evaluator_name: Name | None = Field(default=None, exclude_if=lambda x: x is None)
+    evaluator_version: int | None = Field(default=None, ge=1, exclude_if=lambda x: x is None)
+    evaluator_threshold: Rate | None = Field(default=None, exclude_if=lambda x: x is None)
     errors: int
     avg_latency_ms: float | None
     p95_latency_ms: float | None
