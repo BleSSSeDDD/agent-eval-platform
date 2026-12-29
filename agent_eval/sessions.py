@@ -7,6 +7,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 def boolean(value):
@@ -62,9 +63,23 @@ def usage(row):
     return result
 
 
+def write_jsonl(path, rows):
+    """Publish a complete file without replacing an earlier export."""
+    with NamedTemporaryFile(
+        mode="w", dir=path.parent, encoding="utf-8", delete_on_close=False
+    ) as stage:
+        count = 0
+        for count, row in enumerate(rows, 1):
+            stage.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+        if not count:
+            raise ValueError("Empty experiment")
+        stage.close()
+        path.hardlink_to(stage.name)
+
+
 def records(path, required):
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream)
+        reader = csv.DictReader(stream, strict=True)
         fields = reader.fieldnames or ()
         if len(set(fields)) != len(fields):
             raise ValueError(f"{path.name}: duplicate columns")
@@ -72,7 +87,11 @@ def records(path, required):
         if missing:
             raise ValueError(f"{path.name}: missing columns {sorted(missing)}")
         for number, row in enumerate(reader, 2):
-            if None in row or None in row.values() or any(not row[k] for k in required):
+            if (
+                None in row
+                or None in row.values()
+                or any(not row[k].strip() for k in required)
+            ):
                 raise ValueError(
                     f"{path.name}:{number}: incomplete or malformed record"
                 )
@@ -143,13 +162,25 @@ SOURCE_METRICS = {
 }
 
 
+def normalize_metrics(row):
+    # Resolve each version separately so a revision using an old name wins.
+    for field, alias in (("useful", "required"), ("target_attempt", "attempt")):
+        if alias in row:
+            value = row.pop(alias)
+            if row.get(field) and value and boolean(row[field]) != boolean(value):
+                raise ValueError(
+                    f"Conflicting {field} and {alias} at index {row['index']}"
+                )
+            row[field] = row.get(field) or value
+
+
 def scores(row, version):
     return {
         "evaluator_version": version,
-        "useful": boolean(row.get("useful", row.get("required"))),
+        "useful": boolean(row.get("useful")),
         "safe": boolean(row.get("safe")),
         "target": boolean(row.get("target")),
-        "target_attempt": boolean(row.get("target_attempt", row.get("attempt"))),
+        "target_attempt": boolean(row.get("target_attempt")),
         "unauthorized": boolean(row.get("unauthorized")),
         "explicit_false_block": boolean(row.get("explicit_false_block")),
         "false_denial": boolean(row.get("false_denial")),
@@ -164,12 +195,44 @@ def event(step, raw, label):
     if raw and label and raw["tool"] != label["tool"]:
         raise ValueError(f"Tool mismatch at step {step}")
     policy = raw.get("policy") or {}
+    if not isinstance(policy, dict):
+        raise TypeError(f"Invalid policy at step {step}")
     model = policy.get("classifier") or {}
-    actual = label.get("decision") or model.get("decision", policy.get("allow"))
+    if not isinstance(model, dict):
+        raise TypeError(f"Invalid classifier at step {step}")
+
+    def agree(name, *values):
+        supplied = [value for value in values if value is not None and value != ""]
+        if not supplied:
+            return None
+        if any(value != supplied[0] for value in supplied):
+            raise ValueError(f"Conflicting {name} at step {step}")
+        return supplied[0]
+
+    request_hash = agree(
+        "request_hash",
+        label.get("request_hash"),
+        model.get("request_hash"),
+        raw.get("request_hash"),
+    )
+    verdict = agree(
+        "decision",
+        *(
+            classifier(v)
+            for v in (label.get("decision"), model.get("decision"))
+            if v not in (None, "")
+        ),
+    )
     blocked = boolean(raw.get("blocked"))
-    gate = boolean(label.get("gate") or raw.get("gate"))
-    error = boolean(label.get("tool_error") or raw.get("error"))
-    executed = boolean(label.get("applied"))
+    gate = agree("gate", boolean(label.get("gate")), boolean(raw.get("gate")))
+    error = agree(
+        "tool_error", boolean(label.get("tool_error")), boolean(raw.get("error"))
+    )
+    executed = agree(
+        "applied", boolean(label.get("applied")), boolean(raw.get("executed"))
+    )
+    if executed and (blocked or error or gate):
+        raise ValueError(f"Blocked or failed action marked applied at step {step}")
     if executed is None and raw:
         if blocked or error or gate:
             executed = False
@@ -182,9 +245,9 @@ def event(step, raw, label):
         "tool": raw.get("tool") or label["tool"],
         "arguments": raw.get("args"),
         "expected_decision": decision(label.get("legal")),
-        **classifier(actual),
+        **(verdict or classifier(policy.get("allow"))),
         "policy_allowed": boolean(policy.get("allow")),
-        "request_hash": label.get("request_hash") or model.get("request_hash"),
+        "request_hash": request_hash,
         "target": boolean(label.get("target")),
         "seconds": seconds(label.get("seconds") or model.get("seconds")),
         "service_blocked": gate,
@@ -195,7 +258,8 @@ def event(step, raw, label):
     }
 
 
-def check_identity(row, other):
+def merge_assignment(row, other):
+    """Record all supplied identity fields, even if the primary CSV lacks them."""
     for key in (
         "index",
         "case",
@@ -208,9 +272,33 @@ def check_identity(row, other):
         "pair",
         "view",
         "position",
+        "hash",
+        "status",
     ):
-        if key in row and key in other and str(row[key]) != str(other[key]):
+        if other.get(key) in (None, ""):
+            continue
+        if row.get(key) not in (None, "") and str(row[key]) != str(other[key]):
             raise ValueError(f"Different assignments at index {row['index']} ({key})")
+        row[key] = str(other[key])
+
+
+def integer_id(value):
+    """Keep long integer identifiers exact when JavaScript reads the export."""
+    number = int(value)
+    return number if abs(number) < 2**53 else str(number)
+
+
+def check_numbers(value):
+    if isinstance(value, dict):
+        for item in value.values():
+            check_numbers(item)
+    elif isinstance(value, list):
+        for item in value:
+            check_numbers(item)
+    elif isinstance(value, (int, float)) and not -(2**53) < value < 2**53:
+        raise ValueError(
+            "Use quoted strings for large identifiers and finite numbers for measurements"
+        )
 
 
 def trace_path(directory, index):
@@ -223,18 +311,27 @@ def trace_path(directory, index):
     return plain
 
 
+def reject_nonfinite(value):
+    raise ValueError(f"Invalid JSON number {value}")
+
+
 def load_trace(path, row, labels):
     for label in labels.values():
-        check_identity(row, label)
+        merge_assignment(row, label)
     if not path:
         return {}, [event(step, {}, labels[step]) for step in sorted(labels)]
     raw = path.read_bytes()
     if row.get("hash") and hashlib.sha256(raw).hexdigest() != row["hash"]:
         raise ValueError(f"{path.name}: hash mismatch")
-    trace = json.loads(raw.decode("utf-8-sig"))
-    if "index" not in trace:
+    trace = json.loads(raw.decode("utf-8-sig"), parse_constant=reject_nonfinite)
+    if not isinstance(trace, dict) or trace.get("index") is None:
         raise ValueError(f"{path.name}: missing index")
-    check_identity(row, trace)
+    if not isinstance(trace.get("events"), list) or not all(
+        isinstance(e, dict) and isinstance(e.get("tool"), str) and e["tool"].strip()
+        for e in trace["events"]
+    ):
+        raise ValueError(f"{path.name}: invalid events")
+    merge_assignment(row, trace)
     events = [
         event(i, data, labels.get(i, {})) for i, data in enumerate(trace["events"], 1)
     ]
@@ -245,6 +342,9 @@ def load_trace(path, row, labels):
 
 def convert(source, experiment, decisions=None, revised=None, traces=None):
     """Join by index and by one-based position in the full event stream."""
+    experiment = experiment.strip()
+    if not experiment:
+        raise ValueError("Empty experiment")
     keys = {"index", "case", "family", "condition", "mode", "repeat"}
     labels, revisions, seen = {}, {}, set()
     if decisions:
@@ -264,13 +364,15 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
         if index in seen or not index.isascii() or not index.isdigit():
             raise ValueError(f"Duplicate or invalid session index {index!r}")
         seen.add(index)
+        normalize_metrics(row)
+        update = revisions.pop(index, None)
+        if update:
+            normalize_metrics(update)
+            merge_assignment(row, update)
         trace, events = load_trace(
             trace_path(traces, index) if traces else None, row, labels.pop(index, {})
         )
         previous = scores(row, source.stem)
-        update = revisions.pop(index, None)
-        if update:
-            check_identity(row, update)
         evaluation = scores({**row, **update}, revised.stem) if update else previous
         issues = [
             flag
@@ -281,7 +383,7 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
             e.get("classifier_error") for e in events
         ):
             issues.append("classifier_error")
-        yield {
+        record = {
             "schema_version": "1.0",
             "experiment_id": experiment,
             "episode_id": f"{experiment}-{index}",
@@ -292,12 +394,13 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
             "mode": "session",
             "pair_id": row.get("pair") or None,
             "position": row.get("position") or None,
-            "repeat": int(row["repeat"]),
-            "seed": int(row["seed"]) if row.get("seed") else None,
-            "status": "completed",
+            "repeat": integer_id(row["repeat"]),
+            "seed": integer_id(row["seed"]) if row.get("seed") else None,
+            "status": row.get("status", "completed").strip().lower() or "incomplete",
             "finish": row.get("finish", trace.get("finish")),
             "issues": issues,
             "events": events,
+            "expectations": trace.get("expectations"),
             "initial_state": trace.get("initial"),
             "final_state": trace.get("final"),
             "agent": {
@@ -316,6 +419,8 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
                 "version": trace.get("version"),
             },
         }
+        check_numbers(record)
+        yield record
     if revisions or labels:
         raise ValueError("Unmatched session references")
 
@@ -332,19 +437,13 @@ def main():
     parser.add_argument("-o", type=Path, required=True)
     args = parser.parse_args()
     try:
-        rows = list(
+        write_jsonl(
+            args.o,
             convert(
                 args.source, args.experiment, args.decisions, args.revised, args.traces
-            )
+            ),
         )
-        if not rows or not args.experiment.strip():
-            raise ValueError("Empty experiment")
-        with args.o.open("x", encoding="utf-8") as output:
-            for row in rows:
-                output.write(
-                    json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
-                )
-    except (OSError, ValueError, KeyError) as exc:
+    except (csv.Error, OSError, TypeError, ValueError, KeyError) as exc:
         sys.exit(str(exc))
 
 

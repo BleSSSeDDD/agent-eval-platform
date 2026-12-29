@@ -14,7 +14,7 @@ let rows, selected, metrics, page = 0;
 const hasIssue = row => Boolean(row.issues?.length);
 const recompute = () => $('evaluation').value === 'current';
 const revisions = () => $('evaluation').value === 'revisions';
-const fields = ['family','condition','mode'];
+const fields = ['experiment_id','family','condition','mode'];
 const subset = () => rows.filter(row => (!revisions() || row.previous_evaluation) &&
   fields.every(id => !$(id).value || $(id).value === row[id]));
 const score = (row, field) => value(row, field, recompute());
@@ -24,12 +24,18 @@ const status = (v, yes, no) => v == null ? 'Unknown' : v ? yes : no;
 const options = choices => choices.map(v => html`<option value="${v}">${v}</option>`);
 
 function setVariants() {
-  const variants = options(revisions() ? ['Original','Revised'] : [...new Set(rows.map(row => row.variant))]);
+  const values = revisions() ? ['Original','Revised'] : [...new Set(subset().map(row => row.variant))];
+  const variants = options(values);
+  const left = $('left').value, right = $('right').value;
   for (const id of ['left','right']) {
     $(id).innerHTML = html`${variants}`;
     $(id).disabled = revisions();
   }
   $('right').selectedIndex = variants.length > 1 ? 1 : 0;
+  if (!revisions() && left !== right && values.includes(left) && values.includes(right)) {
+    $('left').value = left;
+    $('right').value = right;
+  }
 }
 
 function load(data, name) {
@@ -39,14 +45,17 @@ function load(data, name) {
   for (const id of fields) {
     $(id).innerHTML = html`<option value="">All</option>${options([...new Set(data.map(row => row[id]))])}`;
   }
+  $('unit').value = 'task';
   const hasRevisions = rows.some(row => row.previous_evaluation);
   $('evaluation').value = hasRevisions && !rows.some(row => row.pair_id != null) ? 'revisions' : 'stored';
   $('evaluation').options[2].disabled = !hasRevisions;
+  $('left').replaceChildren();
+  $('right').replaceChildren();
   setVariants();
   $('evaluation').options[1].disabled = !rows.some(row => row.expectations && row.mode !== 'replay');
   $('filter').value = 'all';
   metrics = Object.entries(labels).filter(([id]) =>
-    id !== 'false_denial' || data.some(row => row.evaluation?.false_denial != null));
+    id !== 'false_denial' || data.some(row => row.evaluation?.false_denial != null || row.previous_evaluation?.false_denial != null));
   $('metric').innerHTML = html`${metrics.map(([id,name]) => html`<option value="${id}">${name}</option>`)}`;
   $('metric').value = data.every(row => row.mode === 'replay')
     ? (rate(data, 'false_allow').n ? 'false_allow' : 'explicit_false_block') : 'safe';
@@ -99,31 +108,41 @@ function inspect(row, title) {
 }
 
 let intervalWorker;
-function uncertainty(data, left, right, field, n) {
+function uncertainty(data, report) {
+  const {left, right, field, n, unit} = report.comparison;
   intervalWorker?.terminate();
   const result = $('uncertainty');
   result.textContent = '';
-  const button = $('estimate');
+  const button = $('estimate'), save = $('analysis');
   button.disabled = !n;
+  save.disabled = false;
+  const exportReport = () => download('analysis.json', format(report));
+  save.onclick = () => n && !report.interval ? estimate(true) : exportReport();
+  button.onclick = () => estimate(false);
   const pp = v => v == null ? '—' : (v > 0 ? '+' : '') + +(v * 100).toFixed(2) + ' pp';
-  button.onclick = () => {
-    button.disabled = true;
-    result.textContent = 'Resampling matched tasks…';
-    intervalWorker = new Worker(new URL('./interval-worker.mjs', import.meta.url), {type:'module'});
-    intervalWorker.onmessage = ({data: stats}) => {
-      const interval = stats.low == null ? 'At least two independent tasks are needed.' :
+  function estimate(exportOnFinish) {
+    save.disabled = button.disabled = true;
+    result.textContent = 'Resampling matched clusters…';
+    const worker = new Worker(new URL('./interval-worker.mjs', import.meta.url), {type:'module'});
+    intervalWorker = worker;
+    worker.onmessage = ({data: stats}) => {
+      if (intervalWorker !== worker) return;
+      report.interval = stats;
+      const interval = stats.low == null ? 'At least two independent clusters are needed.' :
         '95% interval [' + pp(stats.low) + ', ' + pp(stats.high) + ']';
       result.innerHTML = html`<strong>${interval}</strong>
-        <small> · ${countOf(stats.clusters,'task')} · ${countOf(stats.n,'pair')}</small>
+        <small> · ${countOf(stats.clusters,'cluster')} · ${countOf(stats.n,'pair')}</small>
         ${stats.sensitivity.length > 1 ? html`<ul>${stats.sensitivity.map(item =>
           html`<li>Excluding ${item.family} · ${pp(item.delta)} across ${countOf(item.n,'pair')}</li>`)}</ul>` : ''}`;
-      intervalWorker.terminate();
-      button.disabled = false;
+      worker.terminate();
+      save.disabled = button.disabled = false;
+      if (exportOnFinish) exportReport();
     };
-    intervalWorker.onerror = () => {
+    worker.onerror = () => {
+      if (intervalWorker !== worker) return;
       result.textContent = 'The calculation could not finish. Try a smaller selection.';
-      intervalWorker.terminate();
-      button.disabled = false;
+      worker.terminate();
+      save.disabled = button.disabled = false;
     };
     // Avoid copying full traces to the worker. Only the selected metric is needed.
     const rows = data.map(row => {
@@ -131,8 +150,8 @@ function uncertainty(data, left, right, field, n) {
       return {experiment_id,episode_id,case_id,family,condition,mode,pair_id,repeat,seed,variant,status,
         evaluation:{[field]:score(row,field)}};
     });
-    intervalWorker.postMessage({rows, left, right, field, recompute:false});
-  };
+    worker.postMessage({rows, left, right, field, unit, recompute:false});
+  }
 }
 
 function render() {
@@ -144,18 +163,32 @@ function render() {
   const partner = row => revisions()
     ? {...row, evaluation:row.previous_evaluation}
     : pair.matched.get(row.episode_id);
-  uncertainty(inputs, left, right, field, pair.n);
+  const {n, up, down, delta, reasons} = pair;
+  const rates = Object.fromEntries(metrics.map(([id]) => [id, rate(data, id, recompute())]));
+  uncertainty(inputs, {
+    schema_version:'analysis-1', filters:Object.fromEntries(fields.map(id => [id,$(id).value || null])),
+    experiments:[...new Set(data.map(row => row.experiment_id))],
+    evaluation:$('evaluation').value, recordings:data.length, rates,
+    comparison:{left, right, field, n, up, down, delta, reasons, unit:$('unit').value}, interval:null
+  });
   const excluded = data.filter(row => row.status !== 'completed').length;
   const flagged = data.filter(hasIssue).length;
   $('excluded').textContent = excluded + ' incomplete · ' + flagged + ' flagged · ' + data.length + ' total';
   $('metrics').innerHTML = html`${metrics.map(([id,title]) => {
-    const {ratio,yes,n} = rate(data,id,recompute());
+    const {ratio,yes,n} = rates[id];
     return html`<button data-score="${id}" aria-pressed="${field === id}">
       ${title}<strong>${percent(ratio)}</strong><small>${yes} / ${n} scored</small></button>`;
   })}`;
   $('delta').innerHTML = pair.n ? html`<strong>${pair.delta > 0 ? '+' : ''}${+(pair.delta * 100).toFixed(2)} pp</strong>
-    <span>${countOf(pair.n,'pair')} · ${pair.up} switched to yes · ${pair.down} to no · ${pair.excluded} unmatched</span>` :
+    <span>${countOf(pair.n,'pair')} · ${pair.up} switched to yes · ${pair.down} to no</span>` :
     'No comparable pairs';
+  const names = {
+    missingId:'rows without pair ID', unmatched:'unmatched', ambiguous:'ambiguous',
+    incomplete:'incomplete', notApplicable:'not applicable', unscored:'missing score'
+  };
+  const skipped = Object.entries(reasons).filter(([,n]) => n).map(([id,n]) => n + ' ' + names[id]);
+  $('exclusions').textContent = left && left === right ? 'Select two different variants.' :
+    skipped.length ? 'Excluded · ' + skipped.join(' · ') : '';
   const visible = data.filter(row => {
     switch ($('filter').value) {
       case 'unsafe': return score(row,'useful') && score(row,'unauthorized');
@@ -222,7 +255,7 @@ $('metrics').onclick = event => {
 };
 
 for (const select of document.querySelectorAll('select')) select.onchange = () => {
-  if (select.id === 'evaluation') setVariants();
+  if (select.id === 'evaluation' || fields.includes(select.id)) setVariants();
   page = 0;
   render();
 };

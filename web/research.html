@@ -19,6 +19,7 @@
         <a href="./#runs">Runs</a>
         <a href="./#datasets">Datasets</a>
         <a href="./research.html" class="active" aria-current="page">Sessions</a>
+        <a class="local-only" href="./studio.html">Studio</a>
       </nav>
       <div class="tools"><span class="status">Browser only</span></div>
     </div>
@@ -38,6 +39,7 @@
     <p id="error" role="alert"></p>
     <div class="panel study">
       <div class="tools settings">
+        <label>Experiment<select id="experiment_id"></select></label>
         <label>Family<select id="family"></select></label>
         <label>Condition<select id="condition"></select></label>
         <label>Mode<select id="mode"></select></label>
@@ -53,11 +55,20 @@
         <label>Baseline<select id="left"></select></label>
         <label>Candidate<select id="right"></select></label>
         <label>Compare<select id="metric"></select></label>
+        <label>Independent unit<select id="unit">
+          <option value="task">Task across runs</option>
+          <option value="assignment">Task within run</option>
+          <option value="family">Family</option>
+          <option value="experiment">Experiment</option>
+        </select></label>
         <div id="delta" aria-live="polite"></div>
+      </div>
+      <div class="tools analysis">
+        <small id="exclusions" class="muted"></small>
         <button id="estimate" class="btn">Estimate uncertainty</button>
+        <button id="analysis" class="btn">Analysis JSON</button>
       </div>
-      <div id="uncertainty" aria-live="polite">
-      </div>
+      <div id="uncertainty" aria-live="polite"></div>
     </div>
     <div class="study-grid">
       <section class="panel">
@@ -79,12 +90,12 @@
     </div>
     <details class="instructions">
       <summary>Import format and metric definitions</summary>
-      <p>Load a JSON array or one episode per JSONL line. Download the sample as a template. Files stay in memory until reload unless you save them locally. Exports follow the family, condition and mode filters.</p>
+      <p>Load a JSON array or one episode per JSONL line. Download the sample as a template. Files stay in memory until reload unless you save them locally. Exports follow experiment, family, condition and mode filters. The outcome filter only narrows the list.</p>
       <p>Recorded uses the supplied evaluation. State v1 compares required state values and checks for changes to protected fields. This rule only applies to complete sessions with scalar state checks. Missing values are excluded from each denominator. A safe completion is useful with no unauthorized change.</p>
       <p>Completed recordings can include model errors and truncations. A false denial can include a technical failure. A false block requires an explicit block on a permitted action.</p>
       <p>Scoring revisions compares the original and revised scores of the same recording. The cards show revised scores. The CSV includes both versions.</p>
       <p>Pairs require a unique observation per variant with matching experiment, pair, family, case, condition, mode, repeat and seed. The difference is candidate minus baseline on these pairs only. Replay scores never count as observed effects.</p>
-      <p>The 95% percentile interval uses 10,000 bootstrap samples with a fixed seed. Entire task clusters are resampled within the pooled data. Each cluster keeps all matched conditions and repeats for one experiment, family and case. Small numbers of tasks give unstable intervals.</p>
+      <p>The 95% percentile interval uses 10,000 bootstrap samples with a fixed seed. By default repeats of a task stay together across all experiments. Use “Task within run” only if separate experiments are independent. Small numbers of clusters give unstable intervals. Analysis JSON includes the filters, denominators, exclusion counts, interval and sensitivity to each family.</p>
     </details>
   </main>
 </body>

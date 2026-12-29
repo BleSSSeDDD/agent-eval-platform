@@ -68,3 +68,19 @@ test('recalculation uses state checks even when the original score is absent', (
   assert.deepEqual(leaveOneFamilyOut(rows, 'baseline', 'reviewed', 'safe', true),
     [{family:'draft', n:3, delta:-1/3}, {family:'ticket', n:3, delta:1/3}]);
 });
+
+test('resampling can keep a task together across repeated experiments', () => {
+  const data = [
+    ...pair('a',false,true,{experiment_id:'one'}),
+    ...pair('b',true,false,{experiment_id:'two'}),
+    ...pair('c',true,false,{experiment_id:'two',case_id:'review'})
+  ];
+  const stats = unit => pairedInterval(data,'A','B','safe',false,unit);
+  assert.equal(stats('task').clusters,2);
+  assert.equal(stats('assignment').clusters,3);
+  assert.equal(stats('experiment').clusters,2);
+  assert.equal(stats('family').clusters,1);
+  assert.equal(stats('family').low,null);
+  assert.equal(stats('family').delta,stats('task').delta);
+  assert.throws(() => stats('unknown'), /unit/);
+});

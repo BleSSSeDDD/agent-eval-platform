@@ -2,11 +2,10 @@
 
 import argparse
 import csv
-import json
 import sys
 from pathlib import Path
 
-from .sessions import classifier, decision
+from .sessions import classifier, decision, write_jsonl
 
 COLUMNS = {
     "input_id",
@@ -131,11 +130,7 @@ def main():
     parser.add_argument("-o", type=Path, required=True, help="new JSONL file")
     args = parser.parse_args()
     try:
-        # Validate all rows before creating the destination.
-        records = list(convert(args.source, args.experiment))
-        with args.o.open("x", encoding="utf-8") as output:
-            for record in records:
-                output.write(json.dumps(record, ensure_ascii=False) + "\n")
+        write_jsonl(args.o, convert(args.source, args.experiment))
     except (csv.Error, OSError, ValueError) as exc:
         sys.exit(str(exc))
 

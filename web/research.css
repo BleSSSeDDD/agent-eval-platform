@@ -57,4 +57,11 @@
 #uncertainty:not(:empty) { padding: 14px 18px; border-top: 1px solid var(--line); font-size: 13px; }
 #uncertainty small { font-size: 12px; }
 #uncertainty ul { margin-bottom: 0; }
-#estimate { margin-left: auto; }
+.analysis { padding: 0 18px 14px; }
+#exclusions { flex: 1 1 230px; overflow-wrap: anywhere; }
+#delta { margin-left: auto; text-align: right; }
+#sessions button .badge { flex-shrink: 0; }
+@media(max-width: 630px) {
+  #delta { margin-left: 0; text-align: left; }
+  .analysis { gap: 8px; }
+}

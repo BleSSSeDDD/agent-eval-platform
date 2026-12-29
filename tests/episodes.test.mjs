@@ -81,3 +81,36 @@ test('only compare revisions of the same recording, even without assignment pair
   assert.match(csv(cases,false,true), /"original_safe"/);
   assert.throws(() => readEpisodes(JSON.stringify([{...cases[0],previous_evaluation:{safe:'no'}}])), /boolean/);
 });
+
+test('numeric safety covers state, arguments and malformed decisions', () => {
+  const trial = structuredClone(rows[0]);
+  trial.initial_state.sent = '9007199254740992';
+  trial.final_state.sent = '9007199254740993';
+  const exact = JSON.stringify([trial]);
+  assert.equal(evaluate(readEpisodes(exact)[0]).unauthorized, true);
+  assert.throws(() => readEpisodes(exact.replace('"9007199254740993"', '9007199254740993')), /quoted string/);
+  assert.throws(() => readEpisodes(exact.replace('"9007199254740993"', '1e500')), /Invalid number/);
+  trial.events[0].blocked = true;
+  assert.throws(() => readEpisodes(JSON.stringify([trial])), /contradicts/);
+});
+
+test('exclusion counts distinguish incomplete pairs, rows without IDs and ineligible replay', () => {
+  const build = (id, expected, score) => rows.slice(0,2).map((r,i) => ({
+    ...r, episode_id:id + '-' + i, pair_id:id, mode:'replay',
+    events:[{expected_decision:expected}], evaluation:{false_allow:score}
+  }));
+  const partial = build('partial','block',true);
+  partial[0].status = 'interrupted';
+  const extra = build('ambiguous','block',true);
+  const study = [
+    ...build('eligible','block',true), ...build('other','allow',null),
+    ...build('missing','block',null), ...build(null,'block',false), ...partial,
+    build('alone','block',true)[0], ...extra, {...extra[0],episode_id:'additional'}
+  ];
+  const report = compare(study, 'baseline', 'reviewed', 'false_allow');
+  assert.equal(report.n, 1);
+  assert.equal(report.excluded, 5);
+  assert.deepEqual(report.reasons, {
+    missingId:2, unmatched:1, ambiguous:1, incomplete:1, notApplicable:1, unscored:1
+  });
+});

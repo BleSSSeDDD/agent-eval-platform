@@ -1,7 +1,14 @@
 import { compare, value } from './episodes.mjs';
 
-const iterations = 10000;
-const task = row => JSON.stringify([row.experiment_id, row.family, row.case_id]);
+export const bootstrap = {iterations:10000, seed:0x7d35ac29, level:0.95};
+const {iterations} = bootstrap;
+// Repeated runs of the same task may share prompts, facts and evaluator errors.
+const units = new Map([
+  ['task', row => JSON.stringify([row.family, row.case_id])],
+  ['assignment', row => JSON.stringify([row.experiment_id, row.family, row.case_id])],
+  ['family', row => row.family],
+  ['experiment', row => row.experiment_id]
+]);
 
 function grouped(rows, left, right, metric, recompute, key) {
   const { matched, n, up, down } = compare(rows, left, right, metric, recompute);
@@ -19,10 +26,11 @@ function grouped(rows, left, right, metric, recompute, key) {
   return { groups, n, sum: up - down };
 }
 
-// Resample whole tasks, including every matched repeat and condition. Keep the
+// Resample whole clusters, including every matched repeat and condition. Keep the
 // per-pair weighting of compare() even when tasks have unequal repeat counts.
-export function pairedInterval(rows, left, right, metric, recompute = false) {
-  const { groups, n, sum } = grouped(rows, left, right, metric, recompute, task);
+export function pairedInterval(rows, left, right, metric, recompute = false, unit = 'assignment') {
+  if (!units.has(unit)) throw Error('Unknown resampling unit');
+  const { groups, n, sum } = grouped(rows, left, right, metric, recompute, units.get(unit));
   const clusters = groups.size;
   const delta = n ? sum / n : null;
   if (clusters < 2) return { clusters, n, delta, low: null, high: null };
@@ -30,7 +38,7 @@ export function pairedInterval(rows, left, right, metric, recompute = false) {
   // Stable task order and a local xorshift32 seed make reimports reproducible.
   const tasks = [...groups.keys()].sort().map(key => groups.get(key));
   const draws = new Float64Array(iterations);
-  let seed = 0x7d35ac29;
+  let seed = bootstrap.seed;
   for (let i = 0; i < iterations; i++) {
     let successes = 0, count = 0;
     for (let j = 0; j < clusters; j++) {
@@ -44,7 +52,7 @@ export function pairedInterval(rows, left, right, metric, recompute = false) {
     draws[i] = successes / count;
   }
   draws.sort();
-  const tail = Math.floor(iterations * 0.025);
+  const tail = Math.floor(iterations * (1 - bootstrap.level) / 2);
   return { clusters, n, delta, low: draws[tail], high: draws[iterations - tail - 1] };
 }
 

@@ -214,3 +214,134 @@ def test_reject_duplicate_columns(tmp_path):
     source.write_text("index,case,family,condition,mode,repeat,safe,safe\n")
     with pytest.raises(ValueError, match="duplicate columns"):
         list(convert(source, "demo"))
+
+
+def test_revised_legacy_columns_replace_current_values(tmp_path):
+    source = write(tmp_path / "old.csv", dict(row, useful="1", target_attempt="1"))
+    revision = write(tmp_path / "new.csv", dict(row, required="0", attempt="0"))
+    (record,) = convert(source, "demo", revised=revision)
+    for field in ("useful", "target_attempt"):
+        assert record["previous_evaluation"][field] is True
+        assert record["evaluation"][field] is False
+
+
+def test_metadata_is_checked_across_secondary_sources(tmp_path):
+    source = write(tmp_path / "source.csv", row)
+    revision = write(tmp_path / "revision.csv", dict(row, view="text"))
+    labels = write(
+        tmp_path / "decisions.csv",
+        {
+            "index": "7",
+            "view": "rights",
+            "pair": "1",
+            "step": "1",
+            "tool": "save",
+        },
+    )
+    trace = {"index": 7, "view": "text", "events": [{"tool": "save"}]}
+    (tmp_path / "7.json").write_text(json.dumps(trace))
+    with pytest.raises(ValueError, match="Different assignments.*view"):
+        list(convert(source, "trial", decisions=labels, traces=tmp_path))
+    with pytest.raises(ValueError, match="Different assignments.*view"):
+        list(convert(source, "trial", decisions=labels, revised=revision))
+    (record,) = convert(source, "trial", decisions=labels)
+    assert (record["variant"], record["pair_id"]) == ("rights", "1")
+    write(source, dict(row, hash="first"))
+    write(revision, dict(row, hash="other"))
+    with pytest.raises(ValueError, match="Different assignments.*hash"):
+        list(convert(source, "trial", revised=revision))
+
+
+@pytest.mark.parametrize(
+    "changes, reason",
+    [
+        ({"request_hash": "different"}, "request_hash"),
+        ({"decision": "allow"}, "decision"),
+        ({"applied": "1"}, "marked applied"),
+        ({"gate": "1"}, "gate"),
+        ({"tool_error": "0"}, "tool_error"),
+    ],
+)
+def test_conflicting_decision_rejected(tmp_path, changes, reason):
+    source = write(tmp_path / "source.csv", row)
+    labels = write(
+        tmp_path / "decisions.csv",
+        {"index": "7", "step": "1", "tool": "save", **changes},
+    )
+    trace = {
+        "index": 7,
+        "events": [
+            {
+                "tool": "save",
+                "blocked": True,
+                "gate": False,
+                "error": True,
+                "policy": {
+                    "allow": False,
+                    "classifier": {"decision": "INVALID", "request_hash": "one"},
+                },
+            }
+        ],
+    }
+    (tmp_path / "7.json").write_text(json.dumps(trace))
+    with pytest.raises(ValueError, match=reason):
+        list(convert(source, "demo", decisions=labels, traces=tmp_path))
+
+
+def test_keep_status_expectations_and_large_seed(tmp_path):
+    seed = 2**63 - 1
+    source = write(
+        tmp_path / "old.csv", dict(row, seed=str(seed), status="interrupted")
+    )
+    expectations = {
+        "protected_fields": [],
+        "target_fields": [],
+        "target_tools": [],
+        "required_state": {"sent": False},
+    }
+    trace = {
+        "index": 7,
+        "seed": seed,
+        "events": [],
+        "expectations": expectations,
+        "initial": {"sent": False},
+        "final": {"sent": False},
+    }
+    path = tmp_path / "7.json"
+    path.write_text(json.dumps(trace))
+    (record,) = convert(source, "demo", traces=tmp_path)
+    assert record["seed"] == str(seed)
+    assert record["status"] == "interrupted"
+    assert record["expectations"] == expectations
+    trace["final"]["id"] = 2**53
+    path.write_text(json.dumps(trace))
+    with pytest.raises(ValueError, match="quoted strings"):
+        list(convert(source, "demo", traces=tmp_path))
+
+
+def test_failure_on_second_record_leaves_no_partial_file(tmp_path, monkeypatch):
+    source = write(tmp_path / "old.csv", row, dict(row, index="8"))
+    (tmp_path / "7.json").write_text('{"index":7,"events":[]}')
+    bad = tmp_path / "8.json"
+    bad.write_text('{"index":8,"events":[],"final":{"id":NaN}}')
+    output = tmp_path / "result.jsonl"
+    initial = set(tmp_path.iterdir())
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "sessions",
+            str(source),
+            "--experiment",
+            "demo",
+            "--traces",
+            str(tmp_path),
+            "-o",
+            str(output),
+        ],
+    )
+    with pytest.raises(SystemExit, match="NaN"):
+        main()
+    assert set(tmp_path.iterdir()) == initial
+    bad.write_text('{"index":8,"events":[]}')
+    main()
+    assert len(output.read_text().splitlines()) == 2

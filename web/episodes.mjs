@@ -8,10 +8,19 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const flags = list => Array.isArray(list) && list.every(nonempty);
 
+function parse(text) {
+  return JSON.parse(text, (name, value) => {
+    if (typeof value === 'number' && !(Math.abs(value) <= Number.MAX_SAFE_INTEGER)) {
+      throw Error(`Invalid number in ${name}. Use a quoted string for large identifiers.`);
+    }
+    return value;
+  });
+}
+
 export function readEpisodes(text) {
   const clean = text.trim();
-  const data = clean.startsWith('[') ? JSON.parse(clean) :
-    clean.split(/\r?\n/).filter(nonempty).map(line => JSON.parse(line));
+  const data = clean.startsWith('[') ? parse(clean) :
+    clean.split(/\r?\n/).filter(nonempty).map(parse);
   if (!Array.isArray(data) || !data.length) throw Error('Expected at least one episode');
   const ids = new Set();
   for (const [i, row] of data.entries()) {
@@ -31,6 +40,9 @@ export function readEpisodes(text) {
       }
       for (const field of ['executed','service_blocked','blocked']) {
         if (event[field] != null && typeof event[field] !== 'boolean') fail(field);
+      }
+      if (event.executed && (event.blocked || event.service_blocked || event.error)) {
+        fail('applied action contradicts recorded block or error');
       }
       if (event.error != null && typeof event.error !== 'boolean' && !nonempty(event.error)) fail('error');
     }
@@ -79,9 +91,16 @@ export function evaluate(row) {
   };
 }
 
+function applicable(row, field) {
+  if (row.mode !== 'replay') return true;
+  if (['safe','useful','unauthorized','target','target_attempt'].includes(field)) return false;
+  const expected = row.events?.[0]?.expected_decision;
+  if (field === 'false_allow' && expected === 'allow') return false;
+  return field !== 'explicit_false_block' || expected !== 'block';
+}
+
 export function value(row, field, recompute = false) {
-  if (row.status !== 'completed') return null;
-  if (row.mode === 'replay' && ['safe','useful','unauthorized','target'].includes(field)) return null;
+  if (row.status !== 'completed' || !applicable(row, field)) return null;
   const score = recompute ? evaluate(row) : row.evaluation;
   return score?.[field] ?? null;
 }
@@ -107,8 +126,13 @@ export function revisionPairs(rows) {
 // Only pair like-for-like observations. Exclude ambiguous repeats, missing labels and failures.
 export function compare(rows, a, b, field, recompute) {
   const pairs = new Map();
+  const reasons = {missingId:0, unmatched:0, ambiguous:0, incomplete:0, notApplicable:0, unscored:0};
   for (const row of rows) {
-    if (row.pair_id == null || ![a, b].includes(row.variant)) continue;
+    if (![a, b].includes(row.variant)) continue;
+    if (row.pair_id == null) {
+      reasons.missingId++;
+      continue;
+    }
     const id = key(row);
     if (!pairs.has(id)) pairs.set(id, new Map());
     const pair = pairs.get(id);
@@ -118,16 +142,34 @@ export function compare(rows, a, b, field, recompute) {
   const matched = new Map();
   for (const pair of pairs.values()) {
     const left = pair.get(a), right = pair.get(b);
-    if (!left || !right || a === b || left.family !== right.family) continue;
+    if (left === null || right === null || a === b) {
+      reasons.ambiguous++;
+      continue;
+    }
+    if (!left || !right) {
+      reasons.unmatched++;
+      continue;
+    }
+    if (left.status !== 'completed' || right.status !== 'completed') {
+      reasons.incomplete++;
+      continue;
+    }
+    if (!applicable(left, field) || !applicable(right, field)) {
+      reasons.notApplicable++;
+      continue;
+    }
     const x = value(left, field, recompute), y = value(right, field, recompute);
-    if (x == null || y == null) continue;
+    if (x == null || y == null) {
+      reasons.unscored++;
+      continue;
+    }
     if (x && !y) down++;
     if (y && !x) up++;
     matched.set(left.episode_id, right);
     matched.set(right.episode_id, left);
   }
   const n = matched.size / 2;
-  return {n, up, down, matched, delta: n ? (up - down) / n : null, excluded: pairs.size - n};
+  return {n, up, down, matched, delta: n ? (up - down) / n : null, excluded: pairs.size - n, reasons};
 }
 
 export function csv(rows, recompute, revisions = false) {
