@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-eval-platform"
+version = "0.1.0"
+description = "Local agent evaluation and regression testing"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[tool.setuptools]
+packages = ["agent_eval", "agent_eval.data"]
+package-dir = {"agent_eval.data" = "data"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+"agent_eval.data" = ["demo.json", "internhub.json"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}

@@ -8,3 +8,7 @@ reports/
 site/
 *.jsonl
 .local/
+*.egg-info/
+dist/
+build/
+*.sqlite3.*

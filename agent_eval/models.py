@@ -60,6 +60,9 @@ class Prediction(Model):
     id: Key
     output: JsonValue = None
     calls: list[Call] = Field(default_factory=list)
+    call_latencies_ms: list[Annotated[float, Field(ge=0, le=MAX_MEASUREMENT)] | None] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     latency_ms: float | None = Field(default=None, ge=0, le=MAX_MEASUREMENT)
     cost_usd: float | None = Field(default=None, ge=0, le=MAX_MEASUREMENT)
     input_tokens: int | None = Field(default=None, ge=0, le=MAX_MEASUREMENT)
@@ -68,6 +71,8 @@ class Prediction(Model):
 
     @model_validator(mode="after")
     def require_output(self):
+        if self.call_latencies_ms is not None and len(self.call_latencies_ms) != len(self.calls):
+            raise ValueError("provide one latency per tool call")
         if self.error is None and "output" not in self.model_fields_set:
             raise ValueError("prediction requires output or error")
         return self

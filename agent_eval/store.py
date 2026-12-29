@@ -8,17 +8,22 @@ from pydantic import TypeAdapter
 from . import pages
 from .core import calibrate, case_fingerprint
 from .models import Case, Dataset, DatasetInput, Report, Summary
+from .numbers import checked_json
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def read_cases(path: Path) -> list[Case]:
-    return TypeAdapter(list[Case]).validate_json(path.read_bytes())
+    return TypeAdapter(list[Case]).validate_json(checked_json(path.read_bytes()))
 
 
 def builtins() -> dict[str, Dataset]:
+    # Wheels include the two fixtures under agent_eval/data.
+    directory = Path(__file__).with_name("data")
+    if not directory.is_dir():
+        directory = ROOT / "data"
     return {
-        key: Dataset(id=key, name=name, cases=read_cases(ROOT / "data" / f"{key}.json"))
+        key: Dataset(id=key, name=name, cases=read_cases(directory / f"{key}.json"))
         for key, name in (("demo", "Vacancy search"), ("internhub", "InternHub"))
     }
 
@@ -41,6 +46,8 @@ class Store:
         self.dsn = os.getenv("DATABASE_URL")
         self.path = os.getenv("EVAL_SQLITE", "agent-eval.sqlite3")
         with self.session() as execute:
+            if not self.dsn:
+                execute("PRAGMA journal_mode=WAL")
             execute(
                 "CREATE TABLE IF NOT EXISTS eval_datasets (id TEXT PRIMARY KEY, body TEXT NOT NULL)"
             )
@@ -176,8 +183,17 @@ class Store:
             )
 
     def page(self, key, **options):
-        with self.session() as execute:
-            return pages.page(execute, key, **options)
+        # Build any missing legacy indexes outside the consistent read transaction.
+        with self.session() as sql:
+            _, header = pages.read_header(sql, key)
+            baseline = options.get("baseline_id")
+            if baseline is None:
+                baseline = header.get("baseline_id")
+            if baseline:
+                pages.read_header(sql, baseline)
+        with self.session() as sql:
+            sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" if self.dsn else "BEGIN")
+            return pages.page(sql, key, **options)
 
     def runs(self):
         with self.session() as execute:
