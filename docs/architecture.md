@@ -1,46 +1,36 @@
-# Module boundaries
-
-Agent Eval runs on a local workstation. The same core serves the CLI and FastAPI. The static site has no API credentials or write access to the run store.
+# Agent Eval modules
 
 ```mermaid
 flowchart LR
-  subgraph Local
-    D[Cases + predictions] --> C[1. Data contracts]
-    C --> V[2. Evaluation core]
-    G[LangGraph demo] --> V
-    V -. opt in .-> J[Ollama judge]
-    V --> R[3. Reports + gates]
-    R --> S[(4. SQLite / PostgreSQL)]
-    R -. opt in .-> L[Langfuse]
-    R --> CI[CLI + CI reports]
-    S <--> API[5. FastAPI]
-    API <--> UI[Runs + Datasets]
-    T[CSV + event logs] --> A[6. Session adapter]
-    Q[Decision pairs] --> A
-    A --> F[Local JSONL]
-  end
-  subgraph Browser
-    F --> E[7. State evaluator]
-    E --> P[Paired comparisons]
-    P --> U[Cluster bootstrap worker]
-    U --> I[8. Session explorer]
-    P --> I
-    I <--> DB[(Local library)]
-    I --> X[JSONL + CSV]
-  end
-  B[Bundled fixtures] --> H[Static build]
-  H --> W[Read-only run viewer]
+  UI[Studio + Runs] --> A[FastAPI]
+  A --> W[9. Workspace]
+  W --> X[4. Experiment revisions]
+  X --> Q[2. Job queue]
+  Q --> R[1. Agent runners]
+  R --> E[3. Evaluators]
+  SDK[Python SDK + CLI] --> R
+  P[Recorded predictions] --> E
+  X -. re-score .-> E
+  E --> D[(Project store)]
+  D --> M[5. Analytics]
+  D --> T[6. Trace explorer]
+  D <--> H[7. Human review]
+  D --> G[8. Quality gates]
+  CI[GitHub Actions] --> G
+  E -. optional .-> O[Ollama]
+  E -. optional .-> L[Langfuse]
 ```
 
-| Order | Module | Contract to verify before integration |
-| --- | --- | --- |
-| 1 | [Schemas](../agent_eval/models.py) | Unique case IDs, typed metrics and one prediction per case. No silent defaults for missing answers. |
-| 2 | [Checks](../agent_eval/core.py) | Compare output, tool names, argument values and duplicates. A judge cannot override an exact mismatch. |
-| 3 | Reports | A runtime error, regression or missed threshold fails the gate. Baselines need identical cases and judge settings. |
-| 4 | [Storage](../agent_eval/store.py) | Runs contain snapshots of inputs and outputs. Human labels are separate and survive restarts. |
-| 5 | [HTTP](../agent_eval/api.py) and [UI](../web/app.mjs) | Import, run, compare, label and export against the same report. Serve locally on loopback. |
-| 6 | [Adapter](../agent_eval/sessions.py) | Validate session identities and align decisions by event position. Preserve both scoring revisions. |
-| 7 | [Session analysis](../web/episodes.mjs) | Keep proposals, policy decisions and service effects distinct. Exclude unknown outcomes and ambiguous pairs. |
-| 8 | [Explorer](../web/research.html) | Inspect side by side, recompute checks and export the selected experiment without sending recorded data over the network. |
+| Module | Responsibility |
+| --- | --- |
+| [Runners](../agent_eval/runner.py) | [Python SDK](../agent_eval/sdk.py) runs trusted code locally. HTTP agents receive only case ID and input. |
+| [Jobs](../agent_eval/jobs.py) | One process owns the queue. Checkpoints separate prediction from scoring so a failed evaluator can retry without repeating a successful call. |
+| [Evaluators](../agent_eval/evaluators.py) | A versioned metric can replace the output check. Expected tool calls still have to match. |
+| [Experiments](../agent_eval/experiments.py) | Pin cases and scoring configuration. Link repetitions, retries and re-scores to their source. |
+| [Analytics](../agent_eval/analytics.py) | Compare matching datasets and scoring revisions. Exclude reused predictions from repeat statistics. |
+| [Traces](../agent_eval/traces.py) | Inspect timing, nested steps and tool argument differences for one case. |
+| [Review](../agent_eval/review.py) | Keep personal votes separate from shared labels and judge calibration. |
+| [Gates](../agent_eval/quality.py) | Use the same threshold checks in Studio and CI. Missing evidence fails an enabled check. |
+| [Workspace](../agent_eval/workspace.py) | Resolve project and role before an API action. Projects use separate SQLite files or PostgreSQL schemas. |
 
-The local UI is for a trusted single user. It has no user authentication or tenant isolation. Keep it off public interfaces. GitHub Pages serves a separate [build](../scripts/build_demo.py) using synthetic data. Imported session logs stay in memory unless explicitly saved locally. The static build never accesses a local database.
+[Session analysis](sessions.md) runs separately in the browser. The [static build](../scripts/build_demo.py) generates reports, comparisons and trace details in a disposable store from bundled fixtures. It has no connection to the running server.

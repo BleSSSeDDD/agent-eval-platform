@@ -24,6 +24,8 @@ The agent receives a copy of each input and returns any JSON value. Pass a funct
 
 `@sdk.tool` records JSON arguments in invocation order and measures each duration. For external callbacks use `sdk.record_call("lookup", {"city": city}, latency_ms=12)`. Add measured usage per model request with `sdk.record_usage(input_tokens=42, output_tokens=8, cost_usd=0)`. Keep credentials out of inputs, tool arguments and return values. Reports contain all three. Use the same `EVAL_SQLITE` path or database as the dashboard for saved runs.
 
+Use `with sdk.span("Plan", kind="llm", model="local") as step:` to group nested operations. Call `step.set_output(value)` to retain a result or use `@sdk.tool(capture_output=True)` for a tool. Capture only data safe to store and export.
+
 ## CLI
 
 ```sh
