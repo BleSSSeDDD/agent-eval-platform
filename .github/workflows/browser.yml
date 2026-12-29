@@ -19,4 +19,4 @@ jobs:
           cache: pip
       - run: pip install -r requirements-dev.txt -r e2e/requirements.txt
       - run: python -m playwright install --with-deps --only-shell chromium
-      - run: python -m pytest -q e2e/browser.py
+      - run: python -m pytest -q e2e/*.py

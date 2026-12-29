@@ -88,7 +88,17 @@ dd { font-size: 19px; font-weight: 600; line-height: 1.4; }
 .workspace aside { background: #fbfcfe; border-right: 1px solid var(--line); }
 .case-toolbar { padding: 12px 16px; }
 .case-toolbar select { padding: 4px; min-height: 30px; }
-#case-list { max-height: 65vh; overflow-y: auto; }
+.case-search { display: grid; gap: 8px; padding: 0 16px 10px; }
+.case-search input { min-width: 0; }
+#case-pages { justify-content: space-between; gap: 4px; padding: 8px 14px; }
+#case-pages[hidden] { display: none; }
+#case-list { position: relative; max-height: 65vh; overflow-y: auto; }
+#case-list button .mono { min-width: 0; }
+#case-list button .badge { flex: 0 0 auto; white-space: nowrap; }
+.workspace[aria-busy=true] #case-list { opacity: .6; }
+.workspace aside, .tools, form { min-width: 0; }
+#details, #report .note { overflow-wrap: anywhere; }
+#details fieldset { min-width: 0; }
 #case-list button { width: 100%; padding: 12px 16px; border: none; background: transparent; text-align: left; }
 #case-list button:hover { background: var(--bg); }
 #case-list button:focus-visible { outline-offset: -2px; }

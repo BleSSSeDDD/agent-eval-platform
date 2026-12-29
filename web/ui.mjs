@@ -19,15 +19,54 @@ export function percent(n) {
   return n == null ? '—' : `${+(100 * n).toFixed(2)}%`;
 }
 
+export function rateFromPercent(input) {
+  // Shift the decimal point before the first binary floating-point conversion.
+  const [mantissa, power = '0'] = input.toLowerCase().split('e');
+  const rate = Number(mantissa + 'e' + (Number(power) - 2));
+  if (!Number.isFinite(rate) || rate < 0 || rate > 1) throw Error('Expected 0 to 100 percent.');
+  return rate;
+}
+
+export function encodeRows(metadata, field, text) {
+  parseRows(text);
+  // Validated raw arrays preserve large integer IDs and distinguish 1.0 from 1.
+  return '{' + [JSON.stringify(field) + ':' + text, JSON.stringify(metadata).slice(1, -1)]
+    .filter(Boolean).join(',') + '}';
+}
+
+export function readResponse(text) {
+  if (!JSON.rawJSON) return JSON.parse(text);
+  return JSON.parse(text, (key, value, context) => {
+    if (typeof value !== 'number' || !context?.source || String(value) === context.source) return value;
+    // Keep arithmetic available for statistics while displaying the server's original JSON.
+    const number = new Number(value);
+    number.toJSON = () => JSON.rawJSON(context.source);
+    return number;
+  });
+}
+
 export function difference(report, baseline) {
-  const prior = new Map(baseline.results.map(r => [r.case.id, r.passed]));
-  const regressions = [], improvements = [];
+  const prior = new Map(baseline.results.map(r => [r.case.id, r]));
+  const regressions = [], improvements = [], excluded = [];
+  const unknown = r => r.error || (r.case.match === 'judge' && r.judge_ok == null);
   for (const result of report.results) {
-    if (prior.get(result.case.id) !== result.passed) {
+    const previous = prior.get(result.case.id);
+    if (!previous || unknown(result) || unknown(previous)) excluded.push(result.case.id);
+    else if (previous.passed !== result.passed) {
       (result.passed ? improvements : regressions).push(result.case.id);
     }
   }
-  return { regressions, improvements };
+  return { regressions, improvements, ...(excluded.length ? {excluded} : {}) };
+}
+
+export function gateReason(report) {
+  if (report.gate_passed) return 'Pass';
+  const reasons = [];
+  if (report.pass_rate < report.min_pass) reasons.push('below threshold');
+  const count = report.counts?.regressions ?? report.regressions.length;
+  if (count) reasons.push(count + (count === 1 ? ' regression' : ' regressions'));
+  if (report.errors) reasons.push(report.errors + (report.errors === 1 ? ' error' : ' errors'));
+  return ['Fail', ...reasons].join(' · ');
 }
 
 export function outcome(row, comparison) {

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { difference, html, message, outcome, matchesFilter, parseRows, percent } from '../web/ui.mjs';
+import {
+  difference, encodeRows, gateReason, html, message, outcome, matchesFilter,
+  parseRows, percent, rateFromPercent, readResponse
+} from '../web/ui.mjs';
 
 test('fields in nested templates are rendered as text', () => {
   const values = ['<strong>', 'A&B', '" onfocus="test'];
@@ -20,12 +23,13 @@ test('the public comparison matches cases by identity and keeps runtime errors d
   assert.equal(outcome(b.results[0], diff), 'Failed');
 });
 
-test('a runtime error remains a regression and cannot be labelled', () => {
+test('a runtime error cannot be labelled and is excluded from paired changes', () => {
   const row = { case: { id: 'timeout' }, error: 'Timed out', passed: false };
-  const diff = { regressions: ['timeout'], improvements: [] };
+  const diff = difference({results:[row]}, {results:[{case:row.case, passed:true}]});
   assert.ok(matchesFilter(row, 'Model error'));
   assert.ok(matchesFilter(row, 'Failed'));
-  assert.ok(matchesFilter(row, 'Regression', diff));
+  assert.deepEqual(diff.excluded, ['timeout']);
+  assert.equal(matchesFilter(row, 'Regression', diff), false);
   assert.equal(matchesFilter(row, 'Unlabelled'), false);
   assert.equal(matchesFilter(row, 'Improved', diff), false);
 });
@@ -46,6 +50,32 @@ test('zero rates are distinct from an absent score', () => {
   assert.equal(percent(0), '0%');
   assert.equal(percent(null), '—');
   assert.equal(percent(2 / 3), '66.67%');
+});
+
+test('threshold conversion shifts decimals before floating-point conversion', () => {
+  assert.equal(rateFromPercent('98.4'), 123 / 125);
+  assert.equal(rateFromPercent('9.84e1'), 123 / 125);
+  assert.equal(rateFromPercent('0'), 0);
+  assert.equal(rateFromPercent('100'), 1);
+  assert.throws(() => rateFromPercent('101'), /percent/);
+  assert.equal(gateReason({pass_rate:0.98, min_pass:0.95, regressions:['case-a'], errors:0}),
+    'Fail · 1 regression');
+});
+
+test('keep numeric inputs intact in run requests, dataset uploads and displayed evidence', () => {
+  const raw = '[{"id":"a","input":9007199254740993,"expected":1.0}]';
+  const body = encodeRows({name:'"test"'}, 'cases', raw);
+  assert.ok(body.includes(raw));
+  assert.equal(JSON.parse(body).name, '"test"');
+  if (JSON.rawJSON) assert.equal(JSON.stringify(readResponse(raw)), raw);
+  assert.throws(() => encodeRows({}, 'predictions', '[],"name":"x"'), /JSON/);
+});
+
+test('judge outage is not a regression when a verdict is required', () => {
+  const item = {case:{id:'a',match:'judge'}, judge_ok:true, passed:true};
+  const timedOut = {...item, judge_ok:null, judge_error:'offline', passed:false};
+  const diff = difference({results:[timedOut]}, {results:[item]});
+  assert.deepEqual(diff,{improvements:[],regressions:[],excluded:['a']});
 });
 
 test('invalid input and API validation errors identify the affected field', () => {
