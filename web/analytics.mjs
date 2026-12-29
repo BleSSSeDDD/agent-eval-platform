@@ -197,6 +197,7 @@ function comparison(html, data) {
       </tr>`)}</tbody></table></div>` : ''}
     <p class="note">${versions.some(v => v.count > 1) ?
       'The dot marks the mean. Spread is the maximum minus the minimum in percentage points (pp).' :
+      document.documentElement.hasAttribute('data-demo') ? 'One run per version in this sample.' :
       html`Repeat a version in <a href="#experiments">Experiments</a> to measure the spread in pass rate.`}</p>
   </section>`;
 }
@@ -241,6 +242,7 @@ export async function mount(root, {api, html, go, params, signal}) {
   }
 
   let selected = runs.length - 1;
+  if (selected > 0 && runs[selected].id === baseline.id) selected--;
   let metric = 'pass_rate';
   const position = i => total - offset - runs.length + i + 1;
   root.innerHTML = html`<div class="title-row"><h1>Analytics</h1><div class="tools">

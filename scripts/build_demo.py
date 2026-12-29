@@ -4,10 +4,14 @@ import json
 from datetime import datetime
 from pathlib import Path
 from shutil import copytree
+from tempfile import TemporaryDirectory
 
+from fastapi.encoders import jsonable_encoder
+
+from agent_eval import analytics, experiments, traces
 from agent_eval.core import evaluate
-from agent_eval.models import RunInput
-from agent_eval.store import ROOT, builtins
+from agent_eval.models import Report, RunInput
+from agent_eval.store import ROOT, Store, builtins
 
 
 def snapshot():
@@ -16,9 +20,12 @@ def snapshot():
     for version in ("v1", "v2"):
         baseline = reports[-1] if reports else None
         request = RunInput(
-            dataset_id="demo", version=version, baseline_id=baseline.id if baseline else None
+            dataset_id="demo",
+            version=version,
+            baseline_id=baseline.id if baseline else None,
         )
         reports.append(evaluate(datasets["demo"], request, baseline))
+        reports[-1].id = "search-" + version
 
     # Real local model outputs on the bundled synthetic pages. No model is run in CI.
     prior = None
@@ -43,16 +50,36 @@ def snapshot():
     }
 
 
+def studio(fixtures):
+    with TemporaryDirectory() as folder:
+        store = Store(sqlite_path=Path(folder) / "demo.sqlite3")
+        experiments.init(store)
+        details = {}
+        for item in fixtures["runs"]:
+            report = Report.model_validate_json(json.dumps(item))
+            store.save(report)
+            details[report.id] = [traces.trace_details(row) for row in report.results]
+        views = {key: analytics.compare_runs(store, baseline_id=key) for key in details}
+        return jsonable_encoder({"traces": details, "analytics": views})
+
+
 def build(target: Path):
     copytree(ROOT / "web", target, dirs_exist_ok=True)
-    index = target / "index.html"
-    html = index.read_text(encoding="utf-8").replace('<html lang="en">', '<html lang="en" data-demo>')
-    local_link = '<a class="local-only" href="./studio.html">Studio</a>'
-    index.write_text(html.replace(local_link, ""), encoding="utf-8")
-    research = target / "research.html"
-    research.write_text(research.read_text(encoding="utf-8").replace(local_link, ""), encoding="utf-8")
-    (target / "studio.html").unlink(missing_ok=True)
-    (target / "demo.json").write_text(json.dumps(snapshot(), ensure_ascii=False), encoding="utf-8")
+    for name in ("index", "studio", "research"):
+        page = target / f"{name}.html"
+        html = page.read_text(encoding="utf-8").replace(
+            '<html lang="en">', '<html lang="en" data-demo>'
+        )
+        page.write_text(
+            html.replace(">Local API<", ">Read-only demo<"), encoding="utf-8"
+        )
+    fixtures = snapshot()
+    (target / "demo.json").write_text(
+        json.dumps(fixtures, ensure_ascii=False), encoding="utf-8"
+    )
+    (target / "studio.json").write_text(
+        json.dumps(studio(fixtures), ensure_ascii=False), encoding="utf-8"
+    )
 
 
 if __name__ == "__main__":

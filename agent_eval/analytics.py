@@ -220,6 +220,20 @@ def analytics(
 ):
     """Page newest first, with points ordered chronologically for plotting."""
     store = getattr(request.state, "store", request.app.state.store)
+    return compare_runs(
+        store, dataset_id, series_id, experiment_id, baseline_id, offset, limit
+    )
+
+
+def compare_runs(
+    store,
+    dataset_id=None,
+    series_id=None,
+    experiment_id=None,
+    baseline_id=None,
+    offset=0,
+    limit=12,
+):
     datasets, revisions, dataset_id, links, matches = _catalog(
         store, dataset_id, series_id, experiment_id, baseline_id
     )
