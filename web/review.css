@@ -3,6 +3,9 @@
   gap:8px 18px; align-items:end;
 }
 .review-controls small { grid-column:1 / -1; }
+.review-kit { grid-column:1 / -1; font-size:13px; }
+.review-kit p { color:var(--muted); max-width:76ch; margin:8px 0; }
+.view .review-kit textarea { min-height:68px; max-width:76ch; margin-bottom:12px; font:inherit; font-weight:400; }
 .review-alias, .review-query form { grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
 .review-alias .btn, .review-query .btn { min-height:36px; }
 .review-agreement p, .review-agreement .scroll { margin-top:10px; }

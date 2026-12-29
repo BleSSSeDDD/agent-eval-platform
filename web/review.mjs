@@ -1,4 +1,5 @@
 import {html, percent, evidence} from './ui.mjs';
+import {canEdit, downloadReport} from './access.mjs';
 
 const label = vote => vote == null ? 'No vote' : vote ? 'Correct' : 'Incorrect';
 const author = r => html`<bdi>${r.reviewer}</bdi>${r.local ? html` <small>local</small>` : ''}`;
@@ -165,6 +166,7 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
     q:(params.get('q') || '').slice(0,96), offset:0, focus:params.get('case')
   };
   let busy = false, dirty = false, state, page;
+  let guidance = '';
 
   async function load(next) {
     const query = new URLSearchParams({filter:next.filter, q:next.q, offset:next.offset});
@@ -211,7 +213,18 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
             ${role === 'viewer' ? '' : html`<label class="tools"><input type="checkbox" name="blind" ${state.blind ? 'checked' : ''}> Hide other reviews</label>`}
             ${progress(data,pairsOpen)}
           </div>
-          ${run.judge_model || run.evaluator_id ? html`<small>Rate the answer against the reference. Tool checks are scored separately.</small>` : ''}
+          ${run.judge_model || run.evaluator_id ? html`<small>Rate the answer against the reference. Tool checks are scored separately.</small>
+            ${canEdit(role) ? html`<details class="review-kit">
+              <summary>Independent review</summary>
+              <p>Prepare one kit per run. Give each reviewer the same <b>review.html</b> after checking the inputs for sensitive data. Keep organizer.json and the ZIP private.</p>
+              <label class="field">Review guidance (optional)
+                <textarea maxlength="1000" name="guidance" rows="2" placeholder="State the acceptance criteria. Leave out scores and model names.">${guidance}</textarea>
+              </label>
+              <div class="tools">
+                <button class="btn" data-kit>Download review kit</button>
+                <a href="./validation.html">Compare answers ↗</a>
+              </div>
+            </details>` : ''}` : ''}
         </section>
         <p class="error review-error" role="alert"></p>
         <div class="panel review-layout">${queue(page,state.q)}${detail(run.id,page,role,notesOpen)}</div>
@@ -301,6 +314,18 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
       else runSelect.value = run.id;
     };
     $('[data-refresh]').onclick = () => change({});
+    const kit = $('[data-kit]');
+    if (kit) $('[name=guidance]').oninput = event => { guidance = event.target.value; };
+    if (kit) kit.onclick = async () => {
+      kit.disabled = true;
+      try {
+        await downloadReport('runs/' + encodeURIComponent(run.id) + '/blind-review','review-' + run.id + '.zip',{
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({guidance:guidance.trim()})
+        });
+      } catch (issue) { notify(issue.message); }
+      finally { kit.disabled = false; }
+    };
     if ($('.review-alias')) {
       const input = $('[name=alias]');
       input.oninput = () => {

@@ -58,8 +58,8 @@ async function session(path, body) {
   return result;
 }
 
-export async function downloadReport(path, filename) {
-  const response = await fetchApi(path);
+export async function downloadReport(path, filename, options) {
+  const response = await fetchApi(path,options);
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     throw Error(message(data?.detail || 'Could not download report.'));

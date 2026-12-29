@@ -67,7 +67,7 @@ def studio(fixtures):
 
 def build(target: Path):
     copytree(ROOT / "web", target, dirs_exist_ok=True)
-    for name in ("index", "studio", "research"):
+    for name in ("index", "studio", "research", "validation"):
         page = target / f"{name}.html"
         html = page.read_text(encoding="utf-8").replace(
             '<html lang="en">', '<html lang="en" data-demo>'

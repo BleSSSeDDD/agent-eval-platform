@@ -15,7 +15,7 @@ package-dir = {"agent_eval.data" = "data"}
 include-package-data = false
 
 [tool.setuptools.package-data]
-"agent_eval.data" = ["demo.json", "internhub.json"]
+"agent_eval.data" = ["demo.json", "internhub.json", "ballot.html"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

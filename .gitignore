@@ -8,6 +8,11 @@ reports/
 site/
 *.jsonl
 .local/
+organizer.json
+answers-*.json
+judge-validation.json
+review-*.zip
+review.html
 *.egg-info/
 dist/
 build/

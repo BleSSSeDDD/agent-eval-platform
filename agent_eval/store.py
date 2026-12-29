@@ -19,11 +19,14 @@ def read_cases(path: Path) -> list[Case]:
     return TypeAdapter(list[Case]).validate_json(checked_json(path.read_bytes()))
 
 
-def builtins() -> dict[str, Dataset]:
-    # Wheels include the two fixtures under agent_eval/data.
+def data_dir() -> Path:
+    # Wheels include the distributed files under agent_eval/data.
     directory = Path(__file__).with_name("data")
-    if not directory.is_dir():
-        directory = ROOT / "data"
+    return directory if (directory / "demo.json").is_file() else ROOT / "data"
+
+
+def builtins() -> dict[str, Dataset]:
+    directory = data_dir()
     return {
         key: Dataset(id=key, name=name, cases=read_cases(directory / f"{key}.json"))
         for key, name in (("demo", "Vacancy search"), ("internhub", "InternHub"))

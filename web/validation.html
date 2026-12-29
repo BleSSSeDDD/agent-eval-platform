@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="theme-color" content="#f6f7fa">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Judge validation · Agent Eval</title>
+  <link rel="icon" href="./mark.svg">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./validation.css">
+  <script type="module" src="./validation.mjs"></script>
+</head>
+<body>
+  <button type="button" class="btn skip">Skip to content</button>
+  <header class="topbar">
+    <div class="container">
+      <a class="brand" href="./#runs"><img src="./mark.svg" alt="" width="32" height="32">Agent Eval</a>
+      <nav class="nav" aria-label="Workspace">
+        <a href="./#runs">Runs</a>
+        <a href="./#datasets">Datasets</a>
+        <a href="./research.html" class="active">Sessions</a>
+        <a href="./studio.html">Studio</a>
+      </nav>
+      <div class="tools"><span class="status">Browser only</span></div>
+    </div>
+  </header>
+  <main class="container" tabindex="-1">
+    <div class="title-row">
+      <div><h1>Judge validation</h1><p id="subtitle" class="muted"></p></div>
+      <div class="tools">
+        <button class="btn" id="sample" hidden>Load sample</button>
+        <button class="btn" id="download">Export JSON</button>
+        <button class="btn primary" id="upload">Import reviews</button>
+      </div>
+    </div>
+    <div id="selection" class="tools"></div>
+    <section class="panel" aria-labelledby="outcome">
+      <div class="row heading"><h2 id="outcome">Judge decisions</h2><p id="coverage"></p></div>
+      <div id="agreement"></div>
+      <details class="notes">
+        <summary>How to read the results</summary>
+        <p>TPR is the share of human Yes answers the judge accepted. TNR is the share of human No answers it rejected. A dash means there is no estimate. Judge errors have no verdict.</p>
+        <p>Single observations use 95% Wilson intervals. Repeated inputs or tasks use a bootstrap over groups. A single group or identical resamples cannot establish an interval.</p>
+        <p>With two reviewers, only resolved decisions count. Cohen’s κ compares definite votes before exclusions. Separate files cannot prove independent authorship. Keep the final test set out of prompt tuning.</p>
+      </details>
+    </section>
+    <section class="panel" aria-labelledby="title-cases">
+      <div class="row heading">
+        <h2 id="title-cases">Cases</h2>
+        <div class="tools">
+          <input type="search" aria-label="Find card" placeholder="Find card" id="find">
+          <select aria-label="Filter decisions" id="filter"></select>
+        </div>
+      </div>
+      <div id="rows"></div>
+      <div id="pages" class="row">
+        <button class="btn" id="back">Previous</button><span id="position" role="status"></span>
+        <button class="btn" id="next">Next</button>
+      </div>
+    </section>
+    <details class="setup">
+      <summary>Collect independent reviews</summary>
+      <p>For a judged run, open <a href="./studio.html#review">Review queue</a> and download one review kit. Inspect the content for sensitive data. Share only review.html with each reviewer and keep organizer.json private.</p>
+      <p>Ask reviewers to work separately, without reading the report. Import their saved answers here. Files stay in this tab until you reload it.</p>
+      <p>For NIR v13, use the original review page and a matching organizer key prepared with <code>python -m agent_eval.nir_review</code>.</p>
+    </details>
+  </main>
+  <dialog aria-labelledby="import-title">
+    <form>
+      <div class="row"><h2 id="import-title">Import reviews</h2><button class="btn" type="button" id="close">Cancel</button></div>
+      <p>Choose the key and answers from the same deck. Your files stay in the browser.</p>
+      <label>Organizer key<input type="file" id="key" accept=".json" required></label>
+      <label>First review<input type="file" id="first" accept=".json" required></label>
+      <label>Second review (optional)<input type="file" id="second" accept=".json"></label>
+      <details>
+        <summary>Resolve disagreements</summary>
+        <p>Ask a third person to review disputed cards independently. Only Yes vs No conflicts can be resolved. Agreement still uses the first two votes.</p>
+        <label>Tiebreaker<input type="file" id="third" accept=".json"></label>
+      </details>
+      <p class="error" role="alert" id="issue"></p>
+      <button class="btn primary" id="compare">Compare answers</button>
+    </form>
+  </dialog>
+</body>
+</html>

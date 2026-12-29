@@ -1,0 +1,57 @@
+main.container { max-width:1100px; }
+[hidden] { display:none !important; }
+#subtitle { overflow-wrap:anywhere; }
+#selection { margin-bottom:16px; }
+#selection:empty { display:none; }
+#selection label { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; min-width:0; font-size:13px; font-weight:550; }
+#selection select { font-weight:400; width:100%; min-width:0; text-overflow:ellipsis; }
+.panel + .panel { margin-top:18px; }
+.heading { padding:16px 20px; }
+#coverage, .notes, .setup { color:var(--muted); font-size:13px; }
+#agreement table { table-layout:fixed; }
+#agreement tbody th { background:transparent; color:var(--text); font-size:14px; }
+#agreement td, #agreement th, #rows td, #rows th { padding:10px 20px; white-space:normal; overflow-wrap:anywhere; }
+#agreement table button {
+  background:transparent; padding:6px 12px; margin:-6px -12px;
+  border:0; font-weight:650; color:var(--accent); border-radius:4px;
+}
+#agreement table button:hover { background:var(--tint); text-decoration:underline; }
+#agreement .fp, #agreement .fn, #rows .fp, #rows .fn { color:var(--red); }
+#agreement td:has(.fp), #agreement td:has(.fn) { background:#fff4f4; }
+#agreement td strong { margin-left:6px; }
+#agreement td small, #rows td small { display:block; }
+#rows .mono small { max-width:24ch; white-space:normal; overflow-wrap:anywhere; color:var(--muted); }
+.summary { padding:14px 20px 10px; display:grid; gap:8px; border-top:1px solid var(--line); font-size:13px; }
+.votes { display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; padding:0 20px 16px; }
+.votes span { color:var(--muted); font-size:13px; }
+.summary .btn { padding:4px 10px; min-height:32px; }
+.caution, #rows .disputed { color:#884607; }
+.notes { padding:0 20px 14px; }
+.setup { margin-top:18px; }
+details p { max-width:76ch; margin-top:8px; }
+#pages { border-top:1px solid var(--line); padding:12px 20px; }
+#pages button:disabled { cursor:default; }
+#find { width:145px; }
+dialog { padding:0; width:min(440px,94%); }
+dialog form { display:grid; gap:14px; padding:18px; }
+dialog label { display:grid; min-width:0; font-weight:550; gap:6px; }
+dialog input[type=file] { min-width:0; width:100%; font-size:13px; font-weight:400; }
+dialog p { color:var(--muted); }
+dialog #issue:empty { display:none; }
+@media(max-width:720px) {
+  #agreement table { table-layout:auto; }
+  #agreement td, #agreement th, #rows td, #rows th { padding:10px; }
+  #agreement td strong { display:block; margin:0; }
+  .heading, .summary { padding:14px; }
+  .notes { padding:0 14px 12px; }
+  #find { flex:1; min-width:86px; }
+  #filter { min-width:0; max-width:100%; }
+  #selection label { flex:1 1 190px; }
+}
+@media(max-width:470px) {
+  #agreement td, #agreement th, #rows td, #rows th { font-size:12px; padding:9px 5px; }
+  #agreement table button { padding:5px 8px; margin:-5px -5px; }
+  #agreement table th:first-child { width:19%; }
+  #rows td:last-child { min-width:68px; }
+  #rows td:first-child { min-width:52px; }
+}

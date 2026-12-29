@@ -34,7 +34,13 @@ export function pairedInterval(rows, left, right, metric, recompute = false, uni
   const clusters = groups.size;
   const delta = n ? sum / n : null;
   if (clusters < 2) return { clusters, n, delta, low: null, high: null };
+  const [low, high] = clusterBounds(groups);
+  return { clusters, n, delta, low, high };
+}
 
+export function clusterBounds(groups) {
+  const clusters = groups.size;
+  if (clusters < 2) return null;
   // Stable task order and a local xorshift32 seed make reimports reproducible.
   const tasks = [...groups.keys()].sort().map(key => groups.get(key));
   const draws = new Float64Array(iterations);
@@ -53,7 +59,7 @@ export function pairedInterval(rows, left, right, metric, recompute = false, uni
   }
   draws.sort();
   const tail = Math.floor(iterations * (1 - bootstrap.level) / 2);
-  return { clusters, n, delta, low: draws[tail], high: draws[iterations - tail - 1] };
+  return [draws[tail], draws[iterations - tail - 1]];
 }
 
 export function leaveOneFamilyOut(rows, left, right, metric, recompute = false) {

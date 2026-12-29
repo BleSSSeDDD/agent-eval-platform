@@ -13,7 +13,7 @@ Open [Runs](http://127.0.0.1:8000) and click **Run v1 and v2**. In the first run
 ## Evaluate your agent
 
 - Connect a [Python function, LangGraph graph or HTTP endpoint](docs/runner.md). You can also import [cases](data/internhub.json) and [predictions](data/internhub.predictions.json) matched by ID.
-- Use [Studio](docs/studio.md) to repeat experiments, compare pass rate, cost and p95 latency, review disagreements and set release thresholds.
+- Use [Studio](docs/studio.md) to compare pass rate, cost and p95 latency, [validate a judge against independent reviews](docs/validation.md) and set release thresholds.
 - Explore [recorded sessions](https://blessseddd.github.io/agent-eval-platform/research.html) in the browser or [import your own](docs/sessions.md). Session files stay in the browser.
 
 ## CLI

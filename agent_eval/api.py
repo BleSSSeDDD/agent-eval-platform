@@ -19,6 +19,7 @@ from . import (
     traces,
     workspace,
 )
+from .blind import ReviewInstructions, review_pack
 from .core import compare, evaluate
 from .integrations import Ollama, try_export, validate_export
 from .models import (
@@ -191,6 +192,18 @@ def export(request: Request, key: Key):
         content=report.model_dump_json(indent=2),
         media_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="run-{key}.json"'},
+    )
+
+
+@app.post("/api/runs/{key}/blind-review")
+def blind_review(request: Request, key: Key, instructions: ReviewInstructions):
+    return Response(
+        content=review_pack(get_run(request, key), instructions.guidance),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="blind-review-{key}.zip"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
