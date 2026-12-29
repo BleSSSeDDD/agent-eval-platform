@@ -1,10 +1,13 @@
 main.container { max-width:1100px; }
 [hidden] { display:none !important; }
 #subtitle { overflow-wrap:anywhere; }
-#selection { margin-bottom:16px; }
+#selection, #pair { margin-bottom:16px; }
 #selection:empty { display:none; }
-#selection label { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; min-width:0; font-size:13px; font-weight:550; }
-#selection select { font-weight:400; width:100%; min-width:0; text-overflow:ellipsis; }
+#selection label, #pair label { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; min-width:0; font-size:13px; font-weight:550; }
+#selection select, #pair select { font-weight:400; width:100%; min-width:0; text-overflow:ellipsis; }
+#pair { align-items:end; }
+#pair label { flex:1 1 210px; }
+#title-cases { scroll-margin-top:12px; }
 .panel + .panel { margin-top:18px; }
 .heading { padding:16px 20px; }
 #coverage, .notes, .setup { color:var(--muted); font-size:13px; }
@@ -16,7 +19,8 @@ main.container { max-width:1100px; }
   border:0; font-weight:650; color:var(--accent); border-radius:4px;
 }
 #agreement table button:hover { background:var(--tint); text-decoration:underline; }
-#agreement .fp, #agreement .fn, #rows .fp, #rows .fn { color:var(--red); }
+#agreement .fp, #agreement .fn, #rows .fp, #rows .fn, #rows .regressed { color:var(--red); }
+#rows .fixed { color:var(--green); }
 #agreement td:has(.fp), #agreement td:has(.fn) { background:#fff4f4; }
 #agreement td strong { margin-left:6px; }
 #agreement td small, #rows td small { display:block; }
@@ -37,7 +41,12 @@ dialog form { display:grid; gap:14px; padding:18px; }
 dialog label { display:grid; min-width:0; font-weight:550; gap:6px; }
 dialog input[type=file] { min-width:0; width:100%; font-size:13px; font-weight:400; }
 dialog p { color:var(--muted); }
-dialog #issue:empty { display:none; }
+dialog .error:empty, #judges:empty { display:none; }
+#judges { display:grid; margin:0; padding:0; gap:8px; list-style:none; }
+#judges li { display:flex; gap:8px; align-items:center; justify-content:space-between; overflow-wrap:anywhere; }
+#judges .btn { min-height:32px; padding:4px 8px; }
+dialog label.tools { display:flex; flex-wrap:nowrap; font-weight:400; }
+dialog label.tools input { flex:none; }
 @media(max-width:720px) {
   #agreement table { table-layout:auto; }
   #agreement td, #agreement th, #rows td, #rows th { padding:10px; }
@@ -50,8 +59,16 @@ dialog #issue:empty { display:none; }
 }
 @media(max-width:470px) {
   #agreement td, #agreement th, #rows td, #rows th { font-size:12px; padding:9px 5px; }
-  #agreement table button { padding:5px 8px; margin:-5px -5px; }
+  #agreement table button { min-width:32px; min-height:32px; padding:4px 6px; margin:-4px -5px; }
   #agreement table th:first-child { width:19%; }
   #rows td:last-child { min-width:68px; }
   #rows td:first-child { min-width:52px; }
+}
+@media(max-width:390px) {
+  #agreement th, #rows th { overflow-wrap:normal; }
+  #agreement td, #agreement th, #rows td, #rows th { padding:9px 4px; }
+  #agreement table:not(.comparison) th:last-child { min-width:65px; }
+  #rows td:first-child { min-width:44px; }
+  #rows td:last-child { min-width:56px; }
+  #pair label { flex-basis:100%; }
 }

@@ -129,6 +129,10 @@ function detail(run, page, role, notesOpen) {
       <div class="split"><div><h3>Reference</h3>${evidence(s.expected)}</div>
         <div><h3>Agent output</h3>${evidence(s.output)}</div></div>
     </div>
+    ${s.call_details?.length ? html`<details class="review-evidence">
+      <summary>Inspect calls without scores</summary>
+      ${s.call_details.map((call,i) => html`<h3>${i+1}. ${call.name}</h3>${evidence(call.arguments)}`)}
+    </details>` : ''}
     <div class="row"><small>Tool calls · ${s.calls}${s.expected_calls == null ? '' : ' · ' + s.expected_calls + ' expected'}</small>
       <a href="#traces?run=${run}&case=${s.id}">Inspect trace ↗</a></div>
     ${decision(reviewer, mine, role)}
@@ -212,6 +216,7 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
           <div class="review-progress tools" aria-label="Run progress">
             ${role === 'viewer' ? '' : html`<label class="tools"><input type="checkbox" name="blind" ${state.blind ? 'checked' : ''}> Hide other reviews</label>`}
             ${progress(data,pairsOpen)}
+            ${state.blind ? html`<small>Other pages can reveal judge decisions. Finish voting first.</small>` : ''}
           </div>
           ${run.judge_model || run.evaluator_id ? html`<small>Rate the answer against the reference. Tool checks are scored separately.</small>
             ${canEdit(role) ? html`<details class="review-kit">
@@ -242,19 +247,41 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
   }
 
   const discard = () => !dirty || confirm('Discard your unsaved vote or comment?');
-  document.addEventListener('click', event => {
+  function canLeave(hash, sameTab) {
+    if ((state?.blind ?? blind) && /^#(?:runs|traces|analytics|ci|jobs|experiments)(?:[/?]|$)/.test(hash)) {
+      return confirm('Leave blind review? Run results can reveal the judge’s verdict and reasoning.' +
+        (sameTab && dirty ? ' Your unsaved vote or comment will be discarded.' : ''));
+    }
+    return !sameTab || discard();
+  }
+  function guardLink(event) {
     const link = event.target.closest('a[href]');
-    if (!link || !dirty || event.defaultPrevented || event.button || event.metaKey ||
-        event.ctrlKey || event.shiftKey || event.altKey || link.target || link.download) return;
-    if (!discard()) event.preventDefault();
-    else dirty = false;
-  }, {capture:true, signal});
-  // Hash navigation keeps the document alive, so beforeunload alone misses it.
-  window.addEventListener('hashchange', event => {
-    if (discard()) return;
-    event.stopImmediatePropagation();
-    history.replaceState(history.state, '', event.oldURL);
-  }, {capture:true, signal});
+    if (!link || event.defaultPrevented || link.download) return;
+    if (event.type === 'auxclick' && event.button !== 1) return;
+    const sameTab = event.type === 'click' && !event.metaKey && !event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !link.target;
+    if (sameTab && window.navigation && link.pathname === location.pathname && link.hash) return;
+    const target = link.hash || (link.pathname === location.pathname ? '#jobs' : '');
+    if (!canLeave(target, sameTab)) event.preventDefault();
+    else if (sameTab) dirty = false;
+  }
+  for (const type of ['click','auxclick','contextmenu']) {
+    document.addEventListener(type, guardLink, {capture:true, signal});
+  }
+  // Guard same-document navigation before Studio mounts the trace, including back/forward.
+  if (window.navigation) {
+    window.navigation.addEventListener('navigate', event => {
+      if (event.cancelable && event.hashChange && !canLeave(new URL(event.destination.url).hash || '#jobs', true)) {
+        event.preventDefault();
+      }
+    }, {signal});
+  } else {
+    window.addEventListener('hashchange', event => {
+      if (discard()) return;
+      event.stopImmediatePropagation();
+      history.replaceState(history.state, '', event.oldURL);
+    }, {capture:true, signal});
+  }
   window.addEventListener('beforeunload', event => {
     if (!dirty || document.documentElement.hasAttribute('data-session-ended')) return;
     event.preventDefault();

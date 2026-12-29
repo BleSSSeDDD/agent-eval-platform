@@ -83,6 +83,55 @@ def test_review_pack_separates_evidence_and_decisions(api, monkeypatch):
         )
 
 
+def test_comparison_binds_instructions_cases_and_recordings(api, monkeypatch):
+    def export(model="a", rule="Judge", expected=42, output=42, calls=None):
+        monkeypatch.setenv("OLLAMA_MODEL", model)
+        monkeypatch.setattr(
+            Ollama,
+            "__call__",
+            lambda *args: Verdict(passed=model == "a", reason="decision"),
+        )
+        cases = [
+            {"id": code, "input": "Question", "expected": expected}
+            for code in ("xy" if model == "a" else "yx")
+        ]
+        dataset = api.post(
+            "/api/datasets", json={"name": "Test", "cases": cases}
+        ).json()
+        run = api.post(
+            "/api/runs",
+            json={
+                "dataset_id": dataset["id"],
+                "version": "trial",
+                "judge": True,
+                "predictions": [
+                    {"id": code, "output": output, "calls": calls or []}
+                    for code in "xy"
+                ],
+            },
+        ).json()
+        response = api.post(
+            f"/api/runs/{run['id']}/blind-review", json={"guidance": rule}
+        )
+        with ZipFile(io.BytesIO(response.content)) as archive:
+            return json.loads(archive.read("organizer.json"))
+
+    a, b = export(), export(model="b", rule=" Judge ")
+    assert a["version"] != b["version"]
+    assert b["judgeInfo"]["run"] == b["run"] != a["run"]
+    assert b["judgeInfo"]["model"] == "b"
+    assert a["items"][0]["checks"][0]["decision"] is True
+    assert b["items"][0]["checks"][0]["decision"] is False
+    assert a["assignment"] == b["assignment"]
+    for changed in (
+        export(rule="New instructions"),
+        export(expected="42"),
+        export(output="42"),
+        export(calls=[{"name": "read", "arguments": {"index": 2}}]),
+    ):
+        assert changed["assignment"] != a["assignment"]
+
+
 def test_no_judge_cannot_be_substituted_with_case_pass(api):
     run = api.post("/api/runs", json={"dataset_id": "demo", "version": "v2"}).json()
     assert (

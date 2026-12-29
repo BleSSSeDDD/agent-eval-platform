@@ -1,5 +1,6 @@
 """Build a reviewer-only form and a separate organizer key. Never call a model."""
 
+import hashlib
 import io
 import json
 import random
@@ -8,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from pydantic import Field
 
-from .core import validate_baseline
+from .core import canonical, validate_baseline
 from .models import Model, Report
 from .store import data_dir
 
@@ -22,6 +23,34 @@ class ReviewInstructions(Model):
 def as_text(value):
     # Preserve the actual JSON number, including integers over 2**53.
     return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def judge_metadata(report: Report) -> dict:
+    return {
+        "run": report.id,
+        "model": report.judge_model,
+        "evaluatorId": report.evaluator_id,
+        "evaluatorName": report.evaluator_name,
+        "evaluatorVersion": report.evaluator_version,
+    }
+
+
+def _assignment(report, guidance):
+    # Bind the evidence and human instructions, never the judge's decision.
+    # Sort before assigning random reviewer codes. Keep raw inputs out of the key.
+    content = {
+        "guidance": guidance,
+        "cases": {
+            r.case.id: [
+                r.case.model_dump(mode="json"),
+                r.prediction.output,
+                [call.model_dump(mode="json") for call in r.prediction.calls],
+                r.error is not None,
+            ]
+            for r in report.results
+        },
+    }
+    return hashlib.sha256(canonical(content).encode()).hexdigest()
 
 
 def ballot(version, cards, field="answer", guidance=""):
@@ -45,6 +74,7 @@ def review_pack(report: Report, guidance: str = "") -> bytes:
     rows = [r for r in report.results if r.error is None]
     if not rows:
         raise ValueError("No agent answers to review.")
+    guidance = guidance.strip()
     random.SystemRandom().shuffle(rows)
     version = uuid.uuid4().hex
     cards = []
@@ -84,13 +114,13 @@ def review_pack(report: Report, guidance: str = "") -> bytes:
         "version": version,
         "source": source,
         "run": report.id,
+        "assignment": _assignment(report, guidance),
+        "judgeInfo": judge_metadata(report),
         "excluded": len(report.results) - len(rows),
         "items": items,
     }
     archive = io.BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
-        bundle.writestr(
-            "review.html", ballot(version, cards, guidance=guidance.strip())
-        )
+        bundle.writestr("review.html", ballot(version, cards, guidance=guidance))
         bundle.writestr("organizer.json", as_text(organizer))
     return archive.getvalue()

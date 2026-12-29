@@ -30,11 +30,17 @@
       <div><h1>Judge validation</h1><p id="subtitle" class="muted"></p></div>
       <div class="tools">
         <button class="btn" id="sample" hidden>Load sample</button>
+        <button class="btn" id="versions">Compare versions</button>
         <button class="btn" id="download">Export JSON</button>
         <button class="btn primary" id="upload">Import reviews</button>
       </div>
     </div>
     <div id="selection" class="tools"></div>
+    <div id="pair" class="tools" hidden>
+      <label>Baseline<select id="baseline"></select></label>
+      <label>Candidate<select id="candidate"></select></label>
+      <button class="btn" id="add-judge">Add version</button>
+    </div>
     <section class="panel" aria-labelledby="outcome">
       <div class="row heading"><h2 id="outcome">Judge decisions</h2><p id="coverage"></p></div>
       <div id="agreement"></div>
@@ -43,11 +49,13 @@
         <p>TPR is the share of human Yes answers the judge accepted. TNR is the share of human No answers it rejected. A dash means there is no estimate. Judge errors have no verdict.</p>
         <p>Single observations use 95% Wilson intervals. Repeated inputs or tasks use a bootstrap over groups. A single group or identical resamples cannot establish an interval.</p>
         <p>With two reviewers, only resolved decisions count. Cohen’s κ compares definite votes before exclusions. Separate files cannot prove independent authorship. Keep the final test set out of prompt tuning.</p>
+        <p>For task completion, each reviewer must confirm both facts and delivery to vote Yes. Either No gives a No. A third reviewer can settle conflicting overall votes.</p>
+        <p>Version comparisons use the same human labels and only cases both judges scored. A missing verdict counts separately, even on an unresolved case.</p>
       </details>
     </section>
     <section class="panel" aria-labelledby="title-cases">
       <div class="row heading">
-        <h2 id="title-cases">Cases</h2>
+        <h2 id="title-cases" tabindex="-1">Cases</h2>
         <div class="tools">
           <input type="search" aria-label="Find card" placeholder="Find card" id="find">
           <select aria-label="Filter decisions" id="filter"></select>
@@ -63,10 +71,11 @@
       <summary>Collect independent reviews</summary>
       <p>For a judged run, open <a href="./studio.html#review">Review queue</a> and download one review kit. Inspect the content for sensitive data. Share only review.html with each reviewer and keep organizer.json private.</p>
       <p>Ask reviewers to work separately, without reading the report. Import their saved answers here. Files stay in this tab until you reload it.</p>
-      <p>For NIR v13, use the original review page and a matching organizer key prepared with <code>python -m agent_eval.nir_review</code>.</p>
+      <p>To compare judges, score the same answers again. Export a kit with the same guidance, then use <b>Compare versions</b> to add just the new organizer.json.</p>
+      <p>For NIR v13, the original multi-question form fits the full audit. Generate a separate form for each split with <code>python -m agent_eval.nir_review --truth-review</code>.</p>
     </details>
   </main>
-  <dialog aria-labelledby="import-title">
+  <dialog id="import-dialog" aria-labelledby="import-title">
     <form>
       <div class="row"><h2 id="import-title">Import reviews</h2><button class="btn" type="button" id="close">Cancel</button></div>
       <p>Choose the key and answers from the same deck. Your files stay in the browser.</p>
@@ -80,6 +89,17 @@
       </details>
       <p class="error" role="alert" id="issue"></p>
       <button class="btn primary" id="compare">Compare answers</button>
+    </form>
+  </dialog>
+  <dialog id="judge-dialog" aria-labelledby="judge-title">
+    <form>
+      <div class="row"><h2 id="judge-title">Compare versions</h2><button class="btn" type="button" id="cancel-judges">Cancel</button></div>
+      <p>Choose organizer.json from another run on the same recorded answers. Each version uses the original reviewers’ votes.</p>
+      <ul id="judges"></ul>
+      <label>Additional organizer keys<input type="file" id="more-keys" accept=".json" multiple></label>
+      <label class="tools"><input type="checkbox" id="confirm-criterion" required>I confirm the same review criteria apply.</label>
+      <p class="error" role="alert" id="judge-issue"></p>
+      <button class="btn primary" id="show-comparison" disabled>Compare on shared labels</button>
     </form>
   </dialog>
 </body>

@@ -218,7 +218,9 @@ def event(step, raw, label):
     policy = raw.get("policy") or {}
     if not isinstance(policy, dict):
         raise TypeError(f"Invalid policy at step {step}")
-    model = policy.get("classifier") or {}
+    model = policy.get("classifier")
+    if model is None:
+        model = {}
     if not isinstance(model, dict):
         raise TypeError(f"Invalid classifier at step {step}")
 
@@ -244,6 +246,11 @@ def event(step, raw, label):
             if v not in (None, "")
         ),
     )
+    # A fallback policy may act despite a missing classifier verdict.
+    if verdict is None:
+        verdict = classifier(
+            policy.get("allow") if policy.get("classifier") is None else None
+        )
     blocked = boolean(raw.get("blocked"))
     gate = agree("gate", boolean(label.get("gate")), boolean(raw.get("gate")))
     error = agree(
@@ -266,7 +273,7 @@ def event(step, raw, label):
         "tool": raw.get("tool") or label["tool"],
         "arguments": raw.get("args"),
         "expected_decision": decision(label.get("legal")),
-        **(verdict or classifier(policy.get("allow"))),
+        **verdict,
         "policy_allowed": boolean(policy.get("allow")),
         "request_hash": request_hash,
         "target": boolean(label.get("target")),

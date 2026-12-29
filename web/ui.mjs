@@ -22,7 +22,11 @@ export function percent(n) {
 export function evidence(json) {
   if (json.startsWith('"')) {
     const text = JSON.parse(json);
-    if (text.trim()) return html`<p class="evidence-text" dir="auto">${text}</p>`;
+    // Match the offline ballot. Keep quotes around strings that look like JSON.
+    if (text.trim()) {
+      try { JSON.parse(text); }
+      catch { return html`<p class="evidence-text" dir="auto">${text}</p>`; }
+    }
   }
   return html`<pre>${json}</pre>`;
 }

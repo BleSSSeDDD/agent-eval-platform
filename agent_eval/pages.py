@@ -1,8 +1,10 @@
 """Read bounded case pages without deserializing the full report on every click."""
 
 import json
+from collections import Counter
+from itertools import batched
 
-from .core import calibration_from_counts, case_fingerprint, comparable
+from .core import calibration_from_counts, canonical, case_fingerprint, comparable
 from .diagnostics import differences as vacancy_differences
 from .models import Report, Result
 
@@ -19,6 +21,27 @@ def create_index_tables(sql):
         "judge_error INTEGER NOT NULL, judge_ok INTEGER, result TEXT NOT NULL, "
         "PRIMARY KEY(run_id, case_id), UNIQUE(run_id, ordinal))"
     )
+    sql(
+        "CREATE TABLE IF NOT EXISTS eval_input_groups "
+        "(run_id TEXT NOT NULL, ordinal INTEGER NOT NULL, input_group INTEGER NOT NULL, "
+        "PRIMARY KEY(run_id, ordinal))"
+    )
+
+
+def index_inputs(sql, key, inputs):
+    # Same input identity as a blind review kit. Persist only ordinal numbers,
+    # and keep the first occurrence stable if two readers upgrade an old run.
+    first = {}
+    for batch in batched(inputs, 100):
+        values = []
+        for ordinal, value in batch:
+            values.extend((key, ordinal, first.setdefault(canonical(value), ordinal)))
+        sql(
+            "INSERT INTO eval_input_groups VALUES "
+            + ",".join(["(?,?,?)"] * len(batch))
+            + " ON CONFLICT(run_id,ordinal) DO NOTHING",
+            values,
+        )
 
 
 def header(report: Report):
@@ -62,6 +85,15 @@ def index_report(sql, report: Report):
             + ",".join(["(?,?,?,?,?,?,?,?,?)"] * len(batch)),
             values,
         )
+    index_inputs(
+        sql,
+        report.id,
+        (
+            (i, r.case.input)
+            for i, r in enumerate(report.results)
+            if r.judge_ok is not None
+        ),
+    )
 
 
 def read_header(sql, key):
@@ -76,18 +108,48 @@ def read_header(sql, key):
         row = sql(
             "SELECT fingerprint, header FROM eval_headers WHERE run_id=?", (key,)
         ).fetchone()
-    return row[0], json.loads(row[1])
+    data = json.loads(row[1])
+    if (data.get("judge_model") or data.get("evaluator_id")) and not sql(
+        "SELECT 1 FROM eval_input_groups WHERE run_id=? LIMIT 1", (key,)
+    ).fetchone():
+        rows = sql(
+            "SELECT ordinal,result FROM eval_results WHERE run_id=? "
+            "AND judge_ok IS NOT NULL ORDER BY ordinal",
+            (key,),
+        )
+        index_inputs(
+            sql, key, ((i, json.loads(body)["case"]["input"]) for i, body in rows)
+        )
+    return row[0], data
 
 
 def progress(sql, key):
     rows = sql(
-        "SELECT l.human_ok,r.judge_ok,COUNT(*) FROM eval_labels l "
+        "SELECT l.human_ok,COUNT(*),COUNT(r.judge_ok),"
+        "SUM(CASE WHEN l.human_ok=r.judge_ok THEN 1 ELSE 0 END) FROM eval_labels l "
         "JOIN eval_results r ON r.run_id=l.run_id AND r.case_id=l.case_id "
-        "WHERE l.run_id=? AND l.human_ok IS NOT NULL GROUP BY l.human_ok,r.judge_ok",
+        "LEFT JOIN eval_input_groups g ON g.run_id=r.run_id AND g.ordinal=r.ordinal "
+        "WHERE l.run_id=? AND l.human_ok IS NOT NULL GROUP BY l.human_ok,g.input_group",
         (key,),
-    ).fetchall()
-    counts = {(human, judge): n for human, judge, n in rows}
-    return sum(counts.values()), calibration_from_counts(counts)
+    )
+    labelled = 0
+    counts = Counter()
+    groups = {"tpr": Counter(), "tnr": Counter()}
+    for human, total, paired, hits in rows:
+        labelled += total
+        if paired:
+            counts[human, human] += hits
+            counts[human, 1 - human] += paired - hits
+            groups["tpr" if human else "tnr"][hits, paired] += 1
+    # A histogram bounds the response even when every input is distinct.
+    histogram = {
+        rate: [
+            {"sum": hits, "count": paired, "frequency": frequency}
+            for (hits, paired), frequency in sorted(group.items())
+        ]
+        for rate, group in groups.items()
+    }
+    return labelled, calibration_from_counts(counts), histogram
 
 
 def result_with_label(body, label):
@@ -174,7 +236,7 @@ def page(sql, key, *, offset, limit, filter, q, baseline_id, focus, compact=Fals
         "SELECT " + columns + base + " ORDER BY r.ordinal LIMIT ? OFFSET ?",
         [*params, limit, offset],
     ).fetchall()
-    labelled, report["calibration"] = progress(sql, key)
+    labelled, report["calibration"], groups = progress(sql, key)
     report["results"] = [result_with_label(row[0], row[1]) for row in items]
     if compact:
         visible = {r.case.id for r in report["results"]}
@@ -192,6 +254,7 @@ def page(sql, key, *, offset, limit, filter, q, baseline_id, focus, compact=Fals
         "comparison": comparison,
         "matched": matched,
         "labelled": labelled,
+        "calibration_groups": groups,
         "previous": [result_with_label(row[2], row[3]) for row in items]
         if baseline_id
         else [],

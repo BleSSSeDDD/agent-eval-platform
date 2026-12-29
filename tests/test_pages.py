@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agent_eval.api import app
+from agent_eval.integrations import Ollama, Verdict
 from agent_eval.store import Store
 
 
@@ -87,6 +88,75 @@ def test_upgrade_prior_db_in_place(client):
     assert page["labelled"] == 1
     assert page["report"]["results"][0]["human_ok"] is True
     assert client.get(path + "/page").json() == page
+
+
+def test_group_counts_cover_all_labels_without_disclosing_hidden_inputs(
+    client, monkeypatch
+):
+    monkeypatch.setenv("OLLAMA_MODEL", "fake")
+    monkeypatch.setattr(
+        Ollama,
+        "__call__",
+        lambda self, case, prediction: Verdict(passed=prediction.output, reason="test"),
+    )
+    hidden = {"secret": "off-page", "nested": [1, True]}
+    inputs = [True, 1, 1.0, hidden, dict(reversed(hidden.items())), hidden, hidden]
+    cases = [
+        {"id": f"case{i}", "input": value, "expected": True, "match": "judge"}
+        for i, value in enumerate(inputs)
+    ]
+    dataset = client.post(
+        "/api/datasets", json={"name": "Grouped", "cases": cases}
+    ).json()
+    run = client.post(
+        "/api/runs",
+        json={
+            "version": "test",
+            "dataset_id": dataset["id"],
+            "judge": True,
+            "predictions": [
+                {"id": c["id"], "output": i != 4} for i, c in enumerate(cases)
+            ],
+        },
+    ).json()
+    path = "/api/runs/" + run["id"]
+
+    def label(i, value):
+        response = client.patch(path + f"/labels/case{i}", json={"human_ok": value})
+        response.raise_for_status()
+        assert "off-page" not in response.text
+        return response.json()
+
+    for i in range(len(inputs)):
+        updated = label(i, i >= 3)
+    expected = {
+        "tpr": [{"sum": 3, "count": 4, "frequency": 1}],
+        "tnr": [{"sum": 0, "count": 1, "frequency": 3}],
+    }
+    assert updated["calibration_groups"] == expected
+
+    def filtered_page():
+        response = client.get(path + "/page?compact=true&limit=1&q=case0")
+        assert "off-page" not in response.text
+        assert response.json()["matched"] == 1
+        return response.json()["calibration_groups"]
+
+    assert filtered_page() == expected
+    with app.state.store.session() as sql:
+        # A run created before the grouping index must work without reimport.
+        sql("DROP TABLE eval_input_groups")
+    app.state.store = Store()
+    assert filtered_page() == expected
+    with app.state.store.session() as sql:
+        # Navigation and label changes must use only the index for off-page cases.
+        sql("UPDATE eval_results SET result='unreadable' WHERE ordinal>0")
+        sql("UPDATE eval_runs SET body='unreadable'")
+    assert label(4, False)["calibration_groups"]["tpr"] == [
+        {"sum": 3, "count": 3, "frequency": 1}
+    ]
+    expected["tpr"][0]["count"] = 3
+    assert label(4, None)["calibration_groups"] == expected
+    assert filtered_page() == expected
 
 
 @pytest.mark.parametrize(

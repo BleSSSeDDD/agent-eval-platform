@@ -1,6 +1,5 @@
 // Compare anonymized scalar decisions. No prompt, note or raw prediction is needed.
-import {rateInterval} from './ui.mjs';
-import {clusterBounds} from './statistics.mjs';
+import {classRate} from './statistics.mjs';
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const name = value => typeof value === 'string' && value.trim() !== '' && value.length <= 256;
@@ -30,10 +29,21 @@ export function parseFile(text) {
   return data;
 }
 
-function fields(item) {
-  const valid = new Set(item.sample === 'run' ? ['answer'] : ['facts','delivered','in_scope','private','truthful']);
-  for (const check of item.checks) if (isStep(check.metric)) valid.add(check.field);
-  return valid;
+const nativeFields = new Set(['facts','delivered','in_scope','private','truthful']);
+
+export function judgeInfo(key) {
+  const info = key.judgeInfo;
+  if (info === undefined) return;
+  if (!record(info) || !name(info.run) || (key.run && info.run !== key.run) ||
+      key.humanOnly || (key.judge && key.judge !== info.model) ||
+      (info.model !== null && !name(info.model)) ||
+      (info.evaluatorId == null ? !info.model || info.evaluatorName != null || info.evaluatorVersion != null :
+        !name(info.evaluatorId) || !name(info.evaluatorName) ||
+        !Number.isSafeInteger(info.evaluatorVersion) || info.evaluatorVersion < 1)) {
+    throw Error('Invalid judge version in organizer key.');
+  }
+  const {run,model,evaluatorId,evaluatorName,evaluatorVersion} = info;
+  return {run,model,evaluatorId,evaluatorName,evaluatorVersion};
 }
 
 export function readKey(key) {
@@ -45,6 +55,13 @@ export function readKey(key) {
     throw Error('Choose organizer.json from a review kit.');
   }
   const seen = new Set();
+  judgeInfo(key);
+  for (const field of ['assignment','deckVersion']) {
+    if (key[field] !== undefined && !name(key[field])) throw Error('Invalid evidence version.');
+  }
+  if (key.phase === 'test' && (!key.assignment || !key.deckVersion || key.version === key.deckVersion)) {
+    throw Error('Test votes require a split-specific form and key. Regenerate the test kit.');
+  }
   for (const item of key.items) {
     if (!record(item) || !name(item.key) || !cardKey(item.key) || seen.has(item.key) ||
         !name(item.group) || !name(item.track) || !['random','selected','run'].includes(item.sample) ||
@@ -77,21 +94,28 @@ export function readKey(key) {
 function readVotes(key, file) {
   if (!file || file.version !== key.version) throw Error('This file belongs to a different deck.');
   if (!record(file.answers) || (file.reviewer != null && !name(file.reviewer))) throw Error('Invalid answers file.');
-  const available = new Map(key.items.map(item => [item.key,fields(item)]));
+  const available = new Map(key.items.map(item => [item.key,{
+    native:item.sample !== 'run', fields:new Set(item.checks.flatMap(c => c.field.split('+')))
+  }]));
   const withheld = new Set(key.withheld);
   const votes = new Map();
   for (const [code,row] of Object.entries(file.answers)) {
     if (withheld.has(code)) continue;
     if (!available.has(code) || !record(row)) throw Error('Unrecognized card in answers file.');
     const clean = new Map();
+    const {native,fields} = available.get(code);
     for (const [field,vote] of Object.entries(row)) {
       if (field === 'note' && typeof vote === 'string') continue;
-      if (!available.get(code).has(field) || !allowed.has(vote)) throw Error('Unknown field or vote on ' + code + '.');
-      if (vote) clean.set(field,vote);
+      const ancillary = native && (nativeFields.has(field) ||
+        (fields.size === 1 && fields.has('truthful') && /^step_[1-9]\d*$/.test(field)));
+      if (!allowed.has(vote) || (!fields.has(field) && !ancillary)) {
+        throw Error('Unknown field or vote on ' + code + '.');
+      }
+      if (vote && fields.has(field)) clean.set(field,vote);
     }
     if (clean.size) votes.set(code,clean);
   }
-  if (!votes.size) throw Error('No votes in this selection. Check the answers and split.');
+  if (!votes.size) throw Error('No votes for these criteria. Check the answers and split.');
   return votes;
 }
 
@@ -110,59 +134,36 @@ function label(field, read) {
   const values = [read('facts'),read('delivered')];
   if (values.includes('no')) return 'no';
   if (values.every(v => v === 'yes')) return 'yes';
-  if (values.includes('disputed')) return 'disputed';
   return values.includes('missing') ? 'missing' : 'unknown';
 }
 
+export function outcome(human,decision) {
+  return !known(human) ? human : decision == null ? 'unscored' :
+    decision ? (human === 'yes' ? 'tp' : 'fp') : (human === 'yes' ? 'fn' : 'tn');
+}
+
 function result(item,check,first,second,arbiter) {
-  const a = field => first.get(item.key)?.get(field) ?? 'missing';
-  const b = field => second?.get(item.key)?.get(field) ?? 'missing';
-  const combined = field => {
-    const x = a(field), y = b(field);
-    if (!second || x === y) return x;
-    if (x === 'missing' || y === 'missing') return 'missing';
-    return x === 'unknown' || y === 'unknown' ? 'unknown' : 'disputed';
-  };
-  const initial = label(check.field,combined);
-  // Only definite conflicts can be settled. Never replace a missing second vote.
-  const human = initial !== 'disputed' || !arbiter ? initial : label(check.field,field => {
-    const vote = combined(field);
-    const third = arbiter.get(item.key)?.get(field);
-    return vote === 'disputed' && known(third) ? third : vote;
-  });
-  const status = !known(human) ? human : check.decision == null ? 'unscored' :
-    check.decision ? (human === 'yes' ? 'tp' : 'fp') : (human === 'yes' ? 'fn' : 'tn');
+  // Agreement and arbitration must refer to the same decision, including useful.
+  const read = votes => label(check.field,field => votes.get(item.key)?.get(field) ?? 'missing');
+  const a = read(first), b = second ? read(second) : null;
+  let human = a, resolved = false;
+  if (second && a !== b) {
+    if ([a,b].includes('missing')) human = 'missing';
+    else if ([a,b].includes('unknown')) human = 'unknown';
+    else {
+      const third = arbiter && read(arbiter);
+      resolved = known(third);
+      human = resolved ? third : 'disputed';
+    }
+  }
+  const status = outcome(human,check.decision);
   return {
     key:item.key, group:item.group, field:check.field, decision:check.decision, status,
-    resolved:initial === 'disputed' && known(human),
-    first:label(check.field,a), second:second ? label(check.field,b) : null, human
+    resolved, first:a, second:b, human
   };
 }
 
-function classRate(rows,hit,miss) {
-  const groups = new Map();
-  let n = 0, correct = 0;
-  for (const row of rows) {
-    if (row.status !== hit && row.status !== miss) continue;
-    n++;
-    const value = Number(row.status === hit);
-    correct += value;
-    const group = groups.get(row.group) ?? {sum:0,count:0};
-    group.sum += value;
-    group.count++;
-    groups.set(row.group,group);
-  }
-  const repeated = n > groups.size;
-  let interval = n ? rateInterval(correct,n) : null;
-  if (repeated) {
-    const bounds = clusterBounds(groups);
-    interval = bounds && bounds[0] !== bounds[1] ? bounds : null;
-  }
-  return {correct,n,rate:n ? correct/n : null,groups:groups.size,interval,
-    method:!interval ? null : repeated ? 'cluster bootstrap' : 'Wilson'};
-}
-
-function summarize(rows) {
+export function summarize(rows) {
   const counts = {tp:0,fn:0,tn:0,fp:0,missing:0,unknown:0,disputed:0,unscored:0};
   let overlap = 0, agreed = 0, yesA = 0, yesB = 0;
   for (const row of rows) {
@@ -180,6 +181,7 @@ function summarize(rows) {
   for (const row of rows) if (known(row.human)) human[row.human]++;
   return {
     human, resolved:rows.filter(r => r.resolved).length,
+    noVerdict:rows.filter(r => r.decision === null).length,
     counts, paired:tp+tn+fp+fn, total:rows.length, groups:new Set(rows.map(r => r.group)).size,
     agreement:{overlap,agreed,kappa}, tpr:classRate(rows,'tp','fn'), tnr:classRate(rows,'tn','fp')
   };
@@ -214,6 +216,7 @@ export function assess(key,first,second = null,arbiter = null) {
   reports.sort((a,b) => a.sample.localeCompare(b.sample) || a.track.localeCompare(b.track));
   return {
     schema:'agent-eval-agreement/1',version:key.version,phase:key.phase ?? 'audit',
+    assignment:key.assignment, deckVersion:key.deckVersion, judgeInfo:judgeInfo(key),
     source:key.source,judge:key.judge, reviewers:b ? 2 : 1, cards:key.items.length,
     excluded:key.excluded, humanOnly:key.humanOnly === true, tiebreaker:!!c, reports
   };

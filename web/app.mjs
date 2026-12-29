@@ -1,6 +1,7 @@
 import {canEdit, connect, downloadReport, fetchApi} from './access.mjs';
+import {classRate, groupedRate} from './statistics.mjs';
 import {
-  html, message, percent, rateFromPercent, rateInterval, encodeRows, readResponse, gateReason, evidence,
+  html, message, percent, rateFromPercent, encodeRows, readResponse, gateReason, evidence,
   difference, outcome, matchesFilter
 } from './ui.mjs';
 
@@ -73,7 +74,7 @@ async function load() {
   const n = ++generation;
   try {
     if (demo) {
-      const fixture = await (await fetch('./demo.json')).json();
+      const fixture = readResponse(await (await fetch('./demo.json')).text());
       demoDifferences = fixture.differences;
       datasets = fixture.datasets.map(d => ({ ...d, count: d.cases.length }));
       runs = fixture.runs;
@@ -193,6 +194,29 @@ async function openRun(view, focus) {
   }
 }
 
+// A static demo has the whole report in memory. Keep the unfiltered run and
+// its JSON export in sync when a temporary label is edited.
+function demoProgress(report) {
+  const rows = [];
+  let labelled = 0;
+  for (const {case:item, human_ok, judge_ok} of report.results) {
+    if (human_ok == null) continue;
+    labelled++;
+    if (judge_ok == null) continue;
+    const group = JSON.stringify(item.input, (_, value) =>
+      value && Object.getPrototypeOf(value) === Object.prototype
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+    const status = human_ok ? (judge_ok ? 'tp' : 'fn') : (judge_ok ? 'fp' : 'tn');
+    rows.push({group, status});
+  }
+  const tpr = classRate(rows, 'tp', 'fn'), tnr = classRate(rows, 'tn', 'fp');
+  const tp = tpr.correct, tn = tnr.correct, fp = tnr.n - tn, fn = tpr.n - tp;
+  Object.assign(report.calibration, {tp, tn, fp, fn, tpr:tpr.rate, tnr:tnr.rate,
+    recall:tpr.rate, precision:tp + fp ? tp / (tp + fp) : null,
+    f1:2*tp + fp + fn ? 2*tp / (2*tp + fp + fn) : null});
+  return {labelled, rates:{tpr, tnr}};
+}
+
 async function fetchPage(view, offset, focus) {
   const {id, filter, q, baseline} = view;
   if (!demo) {
@@ -208,7 +232,7 @@ async function fetchPage(view, offset, focus) {
   const results = report.results.filter(r => matchesFilter(r, filter, comparison) &&
     r.case.id.toLowerCase().includes(q.toLowerCase()));
   return {report:{...report, results}, comparison, differences:demoDifferences?.[id], previous:base?.results ?? [], matched:results.length,
-    labelled:report.results.filter(r => r.human_ok != null).length, offset:0, limit:pageSize};
+    ...demoProgress(report), offset:0, limit:pageSize};
 }
 
 function remember(view) {
@@ -293,27 +317,30 @@ function showRuns(view, frame, focus) {
   inspect(view, frame, focus);
 }
 
-function calibration(c, labelled, runId) {
+function calibration(frame) {
+  const {report:{calibration:c, id:runId}, labelled, calibration_groups:groups} = frame;
   const paired = c.tp + c.fp + c.fn + c.tn;
   const review = html`<a href="./studio.html#review?run=${runId}">Review answers</a>`;
   if (!paired) return html`<p>No paired decisions. ${labelled ? 'No evaluator verdict for the labelled answers.' :
     'Add shared labels to compare the evaluator with human decisions.'} ${review}</p>`;
-  function row(name, hits, misses, filter) {
-    const n = hits + misses;
-    const bounds = rateInterval(hits, n);
+  const {tpr,tnr} = frame.rates ??= {tpr:groupedRate(groups.tpr), tnr:groupedRate(groups.tnr)};
+  function row(name, {correct, n, rate, interval, method, groups}, filter) {
+    const misses = n - correct;
     return html`<tr><th scope="row">${name}</th>
-      <td>${n ? hits + ' / ' + n : 'No labels'}</td>
-      <td>${n ? percent(hits/n) : '—'}</td>
-      <td>${bounds ? bounds.map(percent).join(' – ') : '—'}</td>
+      <td>${n ? correct + ' / ' + n : 'No labels'}
+        ${n > groups ? html`<small>· ${groups} ${groups === 1 ? 'input' : 'inputs'}</small>` : ''}</td>
+      <td>${percent(rate)}</td>
+      <td>${interval ? html`${interval.map(percent).join(' – ')} <small>${method}</small>` : '—'}</td>
       <td>${misses ? html`<button type="button" class="btn" data-mismatch="${filter}">${filter} (${misses})</button>` : n ? '0' : '—'}</td>
     </tr>`;
   }
   return html`<div class="scroll"><table aria-label="Human and evaluator decisions">
     <thead><tr><th>Human label</th><th>Matched</th><th>Rate</th><th>95% interval</th><th>Disagreements</th></tr></thead>
-    <tbody>${row('Correct · TPR', c.tp, c.fn, 'False fail')}${row('Incorrect · TNR', c.tn, c.fp, 'False pass')}</tbody>
+    <tbody>${row('Correct · TPR', tpr, 'False fail')}${row('Incorrect · TNR', tnr, 'False pass')}</tbody>
   </table></div>
   <p>${paired} paired · ${labelled-paired} without a verdict · Precision ${percent(c.precision)} · Recall ${percent(c.recall)} · F1 ${percent(c.f1)}</p>
-  <p class="muted">Shared answer labels only. Wilson intervals assume independent cases. These labels may have been reviewed after seeing the results. ${review}</p>`;
+  ${[tpr,tnr].some(r => r.n > r.groups) ? html`<p class="muted">We resample repeated inputs as groups and omit intervals for a single group or identical bounds.</p>` : ''}
+  <p class="muted">Shared answer labels only. These labels may have been reviewed after seeing the results. ${review}</p>`;
 }
 
 function inspect(view, frame, focus) {
@@ -430,7 +457,11 @@ function inspect(view, frame, focus) {
   $('#filter').onchange = e => change({filter:e.target.value});
   if ($('#calibration')) {
     const element = $('#calibration');
-    element.parentElement.ontoggle = () => { if (element.isConnected) view.showCalibration = element.parentElement.open; };
+    element.parentElement.ontoggle = () => {
+      if (!element.isConnected) return;
+      view.showCalibration = element.parentElement.open;
+      if (view.showCalibration) progress();
+    };
     element.onclick = event => {
       const filter = event.target.closest('[data-mismatch]')?.dataset.mismatch;
       if (filter) change({filter, q:''});
@@ -445,7 +476,8 @@ function inspect(view, frame, focus) {
     $('#export').disabled = !!view.pending.size;
     $('#progress').textContent = frame.labelled + ' / ' + (report.total - errors) + ' reviewed' +
       (view.pending.size ? ' · Saving…' : '');
-    if ($('#calibration')) $('#calibration').innerHTML = calibration(report.calibration, frame.labelled, report.id);
+    const element = $('#calibration');
+    if (element?.parentElement.open) element.innerHTML = calibration(frame);
   }
 
   function selectCase(id) {
@@ -479,14 +511,16 @@ function inspect(view, frame, focus) {
       // Keep server progress in write order even if the reviewer switches cases.
       writes = writes.then(async () => {
         if (demo) {
-          frame.labelled += Number(human_ok != null) - Number(chosen.human_ok != null);
           chosen.human_ok = human_ok;
+          Object.assign(frame, demoProgress(byId(runs, report.id)));
           notify('Label stored in this tab. Export to keep it after reload.');
         } else {
           const updated = await api(`runs/${report.id}/labels/${key}`, {human_ok}, 'PATCH');
           chosen.human_ok = updated.human_ok;
           frame.labelled = updated.labelled;
           report.calibration = updated.calibration;
+          frame.calibration_groups = updated.calibration_groups;
+          frame.rates = null;
         }
       }).catch(e => notify(e.message)).finally(() => {
         view.pending.delete(key);

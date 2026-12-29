@@ -311,8 +311,13 @@ class Store:
                 "DO UPDATE SET human_ok = excluded.human_ok",
                 (key, case_id, None if value is None else int(value)),
             )
-            labelled, calibration = pages.progress(execute, key)
-        return {"human_ok": value, "labelled": labelled, "calibration": calibration}
+            labelled, calibration, groups = pages.progress(execute, key)
+        return {
+            "human_ok": value,
+            "labelled": labelled,
+            "calibration": calibration,
+            "calibration_groups": groups,
+        }
 
     def label(self, key: str, case_id: str, value: bool | None) -> Report:
         self.patch_label(key, case_id, value)

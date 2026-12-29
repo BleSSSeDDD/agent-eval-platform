@@ -2,9 +2,11 @@
 
 import json
 
+from fastapi.staticfiles import StaticFiles
 from playwright.sync_api import expect
 
 from agent_eval.integrations import Ollama, Verdict
+from scripts.build_demo import build
 
 pytest_plugins = ("e2e.browser",)
 
@@ -53,6 +55,93 @@ def test_judge_alignment_tracks_disagreements_in_both_directions(api_page, monke
     page.locator('[data-label="false"]').click()
     expect(page.locator("#details")).to_contain_text("No matching cases")
     expect(summary.get_by_role("button", name="False fail")).to_have_count(0)
+
+
+def test_repeated_inputs_span_pages_filters_and_changed_labels(api_page, monkeypatch):
+    page = api_page
+    monkeypatch.setenv("OLLAMA_MODEL", "fake")
+    monkeypatch.setattr(
+        Ollama,
+        "__call__",
+        lambda self, case, prediction: Verdict(passed=prediction.output, reason="test"),
+    )
+    cases = [
+        {
+            "id": f"case{i}",
+            "input": "repeat" if i != 51 else "other",
+            "expected": True,
+            "match": "judge",
+        }
+        for i in range(52)
+    ]
+    dataset = page.request.post(
+        "/api/datasets", data={"name": "Batch", "cases": cases}
+    ).json()
+    run = page.request.post(
+        "/api/runs",
+        data={
+            "version": "test",
+            "dataset_id": dataset["id"],
+            "judge": True,
+            "predictions": [
+                {"id": c["id"], "output": i < 50} for i, c in enumerate(cases)
+            ],
+        },
+    ).json()
+    for i in (0, 1, 2, 50):
+        assert page.request.patch(
+            f"/api/runs/{run['id']}/labels/case{i}", data={"human_ok": True}
+        ).ok
+    page.goto("/#runs/" + run["id"])
+    page.locator("summary", has_text="Human agreement").click()
+    tpr = page.locator("#calibration tbody tr").first
+    interval = tpr.locator("td").nth(2)
+    expect(tpr).to_contain_text("3 / 4")
+    expect(interval).to_have_text("—")
+    page.get_by_label("Next cases").click()
+    page.locator('[data-case="case51"]').click()
+    page.locator('[data-label="true"]').click()
+    expect(tpr).to_contain_text("3 / 5")
+    expect(tpr).to_contain_text("cluster bootstrap")
+    expect(interval).to_contain_text("0% – 75%")
+    page.get_by_label("Find case").fill("case51")
+    expect(page.locator("#case-list button")).to_have_count(1)
+    expect(interval).to_contain_text("0% – 75%")
+    page.locator('[data-label="false"]').click()
+    expect(interval).to_have_text("—")
+    expect(page.locator("#calibration tbody tr").last).to_contain_text("Wilson")
+
+
+def test_static_calibration_uses_all_cases_and_exports_edited_labels(tmp_path):
+    from e2e.browser import visit
+
+    build(tmp_path / "site")
+    path = tmp_path / "site" / "demo.json"
+    data = json.loads(path.read_bytes())
+    run = data["runs"][-1]
+    run["judge_model"] = "mock"
+    for i, row in enumerate(run["results"]):
+        row["judge_ok"] = i != 3
+        row["human_ok"] = True
+        row["case"]["input"] = {"x": 1, "y": True} if i == 3 else {"y": True, "x": 1}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with visit(StaticFiles(directory=tmp_path / "site", html=True)) as page:
+        page.goto("/#runs/" + run["id"])
+        page.locator("summary", has_text="Human agreement").click()
+        tpr = page.locator("#calibration tbody tr").first
+        expect(tpr).to_contain_text("3 / 4")
+        expect(tpr.locator("td").nth(2)).to_have_text("—")
+        page.get_by_label("Filter cases").select_option("False fail")
+        expect(page.locator("#case-list button")).to_have_count(1)
+        page.locator('[data-label="false"]').click()
+        expect(tpr).to_contain_text("3 / 3")
+        expect(page.locator("#calibration tbody tr").last).to_contain_text("Wilson")
+        with page.expect_download() as downloaded:
+            page.locator("#export").click()
+        exported = json.loads(downloaded.value.path().read_bytes())
+        assert exported["calibration"]["tn"] == 1
+        assert exported["calibration"]["tpr"] == 1
+        assert exported["calibration"]["f1"] == 1
 
 
 def add_run(page, size=60):

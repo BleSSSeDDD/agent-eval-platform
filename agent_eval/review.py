@@ -120,6 +120,16 @@ def _details(sql, key, case_id, identity, blind):
         "expected": json.dumps(result.case.expected, indent=2, ensure_ascii=False),
         "output": json.dumps(result.prediction.output, indent=2, ensure_ascii=False),
         "calls": len(result.prediction.calls),
+        # Show evidence in the queue without loading a trace or its judge spans.
+        "call_details": [
+            {
+                "name": call.name,
+                "arguments": json.dumps(call.arguments, indent=2, ensure_ascii=False),
+            }
+            for call in result.prediction.calls
+        ]
+        if blind
+        else [],
         "expected_calls": len(result.case.calls)
         if result.case.calls is not None
         else None,
@@ -237,13 +247,18 @@ def queue(
                 {"id": case, "correct": yes, "incorrect": no, "mine": bool(voted)}
                 for case, yes, no, voted in rows
             ],
-            "selected": _details(sql, key, selected, identity, blind) if selected else None,
+            "selected": _details(sql, key, selected, identity, blind)
+            if selected
+            else None,
         }
         if blind:
             response_data["counts"] = {
-                field: response_data["counts"][field] for field in ("eligible", "excluded", "mine")
+                field: response_data["counts"][field]
+                for field in ("eligible", "excluded", "mine")
             }
-            response_data["items"] = [{"id":row[0], "mine":bool(row[3])} for row in rows]
+            response_data["items"] = [
+                {"id": row[0], "mine": bool(row[3])} for row in rows
+            ]
             response_data["blind"] = True
         return response_data
 

@@ -145,6 +145,105 @@ def test_from_run_to_two_offline_reviews(tmp_path, monkeypatch):
         assert all(r["human_ok"] is None for r in saved["results"])
 
 
+def test_compare_judges_offline_with_one_pair_of_reviews(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVAL_SQLITE", str(tmp_path / "compare.db"))
+    monkeypatch.setenv("OLLAMA_MODEL", "judge")
+    cases = [
+        {"id": f"private-{i}", "input": f"Question {i}", "expected": i}
+        for i in range(3)
+    ]
+    with visit(app) as page:
+        page.set_default_timeout(7000)
+        dataset = page.request.post(
+            "/api/datasets", data={"name": "Trial", "cases": cases}
+        ).json()
+
+        def score(name, positive, rule="Check the output."):
+            monkeypatch.setattr(
+                Ollama,
+                "__call__",
+                lambda self, case, prediction: Verdict(
+                    passed=case.id in positive, reason="private-reason"
+                ),
+            )
+            run = page.request.post(
+                "/api/runs",
+                data={
+                    "dataset_id": dataset["id"],
+                    "version": name,
+                    "judge": True,
+                    "predictions": [
+                        {"id": case["id"], "output": i} for i, case in enumerate(cases)
+                    ],
+                },
+            ).json()
+            kit = page.request.post(
+                f"/api/runs/{run['id']}/blind-review", data={"guidance": rule}
+            )
+            path = tmp_path / (name + ".zip")
+            path.write_bytes(kit.body())
+            with ZipFile(path) as archive:
+                archive.extract("review.html", tmp_path / name)
+                archive.extract("organizer.json", tmp_path / name)
+            return tmp_path / name / "organizer.json"
+
+        key = score("first", {"private-0", "private-1"})
+        candidate = score("second", {"private-1", "private-2"})
+        other = score("other", set(), "New rule")
+        analyzer = tmp_path / "validation.html"
+        build_validation(analyzer)
+        a, b = tmp_path / "a.json", tmp_path / "b.json"
+        items = json.loads(key.read_bytes())["items"]
+        votes = ["Incorrect" if i["case"] == "private-1" else "Correct" for i in items]
+        for path in (a, b):
+            answers(page, key.with_name("review.html"), path, votes)
+        network = []
+        page.on(
+            "request",
+            lambda r: network.append(r.url) if r.url.startswith("http") else None,
+        )
+        page.goto(analyzer.as_uri())
+        page.set_viewport_size({"width": 360, "height": 760})
+        invalid = tmp_path / "bad.json"
+        invalid.write_text("null", encoding="utf-8")
+        load_files(page, key, a, invalid)
+        expect(page.locator("#issue")).to_contain_text("Expected a JSON object")
+        page.locator("#second").set_input_files(b)
+        page.locator("#compare").click()
+        expect(page.locator("#coverage")).to_contain_text("3 / 3 paired")
+        page.locator("#versions").click()
+        page.locator("#more-keys").set_input_files([candidate, other])
+        expect(page.locator("#judge-issue")).to_contain_text("Different evidence")
+        expect(page.locator("#judges li")).to_have_count(1)
+        expect(page.locator("#show-comparison")).to_be_disabled()
+        page.locator("#more-keys").set_input_files(candidate)
+        expect(page.locator("#judges li")).to_have_count(2)
+        page.locator("#confirm-criterion").check()
+        page.locator("#show-comparison").click()
+        expect(page.locator("#coverage")).to_contain_text("3 / 3 scored by both")
+        expect(page.locator("#rows tbody tr")).to_have_count(2)
+        page.locator('[data-result="fixed"]').click()
+        expect(page.locator("#rows tbody")).to_contain_text("private-2")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        with page.expect_download() as exported:
+            page.locator("#download").click()
+        report = json.loads(exported.value.path().read_bytes())
+        assert "private-" not in json.dumps(report)
+        comparison = report["comparison"]
+        assert (
+            comparison["candidate"]["info"]["run"]
+            == json.loads(candidate.read_bytes())["run"]
+        )
+        assert comparison["counts"]["fixed"] == comparison["counts"]["regressed"] == 1
+        assert comparison["base"]["tpr"]["rate"] == 0.5
+        page.locator("#baseline").select_option("1")
+        page.locator('[data-result="fixed"]').click()
+        expect(page.locator("#rows tbody")).to_contain_text("private-0")
+        page.locator("#versions").click()
+        expect(page.locator("#coverage")).to_contain_text("3 / 3 paired")
+        assert not network
+
+
 def test_native_review_files_remain_local_and_strata_separate(tmp_path):
     key = {
         "schema": "agent-eval-validation/1",
@@ -204,6 +303,10 @@ def test_native_review_files_remain_local_and_strata_separate(tmp_path):
         )
         page.locator("#next").click()
         expect(page.locator("#rows tbody tr")).to_have_count(4)
+        expect(page.locator("#title-cases")).to_be_focused()
+        expect(page.locator("#rows tbody tr").first).to_be_in_viewport()
+        page.locator("#back").click()
+        expect(page.locator("#rows tbody tr").first).to_be_in_viewport()
         page.get_by_role("combobox", name="Criterion").select_option("disclosure")
         expect(page.locator("#coverage")).to_contain_text("0 / 24 paired")
         expect(page.locator("#agreement")).to_contain_text("No verdict · 24")

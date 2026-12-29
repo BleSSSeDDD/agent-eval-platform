@@ -1,8 +1,11 @@
 import {assess,parseFile} from './judgments.mjs';
+import {compareJudges,linkJudge,versionName} from './judge-compare.mjs';
+import {comparisonTable,comparedRows} from './judge-view.mjs';
 import {html,percent} from './ui.mjs';
 
 const $ = id => document.getElementById(id);
-const dialog = document.querySelector('dialog');
+const dialog = $('import-dialog');
+const judgeDialog = $('judge-dialog');
 const size = 20;
 const labels = {
   attention:'Needs review', all:'All decisions', fp:'False positive', fn:'False negative',
@@ -16,9 +19,23 @@ const names = {
 const samples = {random:'Random sample', selected:'Selected cases', run:'All answers'};
 const criterion = id => names[id] || 'Classifier allows · ' + id.split('/')[1];
 const vote = value => ({yes:'Yes',no:'No',unknown:'Unsure',missing:'—'}[value] ?? '—');
-const matches = (row,filter) => filter === 'all' || (filter === 'attention' ?
-  !['tn','tp'].includes(row.status) : row.status === filter);
-let study, slice, offset;
+const changes = {
+  changed:'Changed decisions', all:'All cases', fixed:'Fixed', regressed:'Regressed',
+  unchanged:'Unchanged', unscored:'No verdict', unresolved:'Unresolved label'
+};
+function matches(row,filter) {
+  if (filter === 'all') return true;
+  if (row.change) {
+    if (filter === 'changed') return ['fixed','regressed'].includes(row.change);
+    if (filter === 'unscored') return row.left === null || row.right === null;
+    return row.change === filter;
+  }
+  if (filter === 'attention') return !['tn','tp'].includes(row.status);
+  if (filter === 'unscored' && !slice.humanOnly) return row.decision === null;
+  return row.status === filter;
+}
+let study, slice, offset, subtitle;
+let original, judges, pending, comparison, baseIndex, candidateIndex;
 // Organizer-only names are useful for tracing failures. Keep them out of JSON exports.
 let caseNames = new Map();
 
@@ -32,33 +49,60 @@ function example() {
     return {version,reviewer,answers:Object.fromEntries(items.map(({key},i) =>
       [key,{answer:votes[i] ?? ''}]))};
   }
-  return assess({schema:'agent-eval-validation/1',source:'Synthetic example',version,excluded:0,items},
+  function key(revision,items) {
+    return {schema:'agent-eval-validation/1',source:'Synthetic example',version,excluded:0,
+      assignment:'synthetic-example',judgeInfo:{run:'demo-'+revision,model:'demo',
+        evaluatorName:'Answer quality',evaluatorId:'eval-'+revision,evaluatorVersion:revision},
+      items:items.map(item => ({...item,case:'sample-'+item.key}))};
+  }
+  const first = key(1,items);
+  const next = key(2,items.map((item,i) => ({...item,checks:[{...item.checks[0],
+    decision:[2,6,9].includes(i) ? !item.checks[0].decision : item.checks[0].decision
+  }]})));
+  const data = assess(first,
     response('a',['yes','no','no','yes','yes','yes','yes','no','yes','no','unknown','no']),
     response('b',['yes','no','no','yes','no','yes','yes','no','yes','no','yes','no']));
+  load(data,first,next);
 }
 
-function load(data, key = null) {
+function load(data, key, sample = null) {
+  const versions = [];
+  if (key.assignment && key.judgeInfo) versions.push(linkJudge(key,key));
+  if (sample) versions.push(linkJudge(key,sample));
   study = data;
-  caseNames = new Map((key?.items ?? []).filter(i => i.sample === 'run' && typeof i.case === 'string')
+  original = key;
+  judges = versions;
+  comparison = null;
+  baseIndex = 0;
+  candidateIndex = 1;
+  caseNames = new Map((sample ? [] : key.items).filter(i => i.sample === 'run' && typeof i.case === 'string')
     .map(i => [i.key,i.case]));
-  $('sample').hidden = !key;
+  $('sample').hidden = !!sample;
+  $('add-judge').hidden = !!sample;
+  $('versions').hidden = !key.assignment || !study.reports.some(r => ['answer','truthful'].includes(r.metric));
   $('find').placeholder = caseNames.size ? 'Card or case ID' : 'Find card';
   const mode = study.reviewers === 1 ? 'One reviewer · Pilot' : 'Two reviewers';
   const phase = study.phase === 'audit' ? '' : ' · ' + study.phase + ' split';
-  $('subtitle').textContent = study.source + ' · ' + mode + phase +
+  const source = !sample && study.judgeInfo ? versionName(study.judgeInfo) : study.source;
+  subtitle = source + ' · ' + mode + phase +
     (study.excluded ? ' · ' + study.excluded + ' agent errors excluded' : '');
   select(study.reports[0]);
 }
 
-function select(report) {
+function select(report, compare = !!comparison) {
   slice = report;
+  comparison = compare ? compareJudges(slice,judges[baseIndex],judges[candidateIndex]) : null;
+  $('subtitle').textContent = (comparison && !$('sample').hidden ? 'Labels from ' : '') + subtitle;
+  $('versions').textContent = comparison ? 'Review summary' : 'Compare versions';
+  $('pair').hidden = !comparison;
   const choices = [
     ['sample','Sample',value => samples[value]],
     ['track','Track',value => value],
     ['metric','Criterion',criterion]
   ];
-  let available = study.reports;
+  let available = comparison ? study.reports.filter(r => r.metric === slice.metric) : study.reports;
   $('selection').innerHTML = html`${choices.map(([id,label,format]) => {
+    if (comparison && id === 'metric') return '';
     const values = [...new Set(available.map(r => r[id]))];
     available = available.filter(r => r[id] === slice[id]);
     if (values.length < 2) return '';
@@ -68,12 +112,13 @@ function select(report) {
   })}`;
   $('selection').onchange = e => {
     const {name,value} = e.target;
-    const valid = study.reports.filter(r => r[name] === value &&
+    const valid = study.reports.filter(r => (!comparison || r.metric === slice.metric) && r[name] === value &&
       (name === 'sample' || r.sample === slice.sample) && (name !== 'metric' || r.track === slice.track));
     select(valid.find(r => r.metric === slice.metric && r.track === slice.track) ??
       valid.find(r => r.metric === slice.metric) ?? valid[0]);
   };
   $('outcome').textContent = criterion(slice.metric);
+  if (comparison) return showComparison();
   const human = slice.human;
   const total = slice.humanOnly ? (human.yes + human.no) + ' / ' + slice.total + ' labelled' :
     slice.paired + ' / ' + slice.total + ' paired';
@@ -85,7 +130,7 @@ function select(report) {
     <td>${rate.interval ? rate.interval.map(percent).join(' – ') : '—'}</td>`;
   const count = status => c[status] ?
     html`<button data-result="${status}" class="${status}" aria-label="${labels[status]} · ${c[status]}">${c[status]}</button>` : '0';
-  const excluded = ['disputed','unknown','missing','unscored'].filter(id => c[id] && (!slice.humanOnly || id !== 'unscored'));
+  const excluded = ['disputed','unknown','missing'].filter(id => c[id]);
   const intervals = [...new Set([slice.tpr.method,slice.tnr.method].filter(Boolean))];
   const matrix = html`<div class="scroll"><table aria-label="Judge compared with human labels">
     <thead><tr><th>Human label</th><th>Judge yes</th><th>Judge no</th><th>Matched</th><th>95% interval</th></tr></thead>
@@ -96,8 +141,10 @@ function select(report) {
   ${slice.humanOnly ? html`<div class="votes"><strong>Yes · ${human.yes}</strong><strong>No · ${human.no}</strong>
     <span>Human labels only. Import a key with matching judge decisions to measure TPR and TNR.</span></div>` : matrix}
   <div class="summary">
-    ${excluded.length ? html`<div class="tools">Excluded ${excluded.map(id =>
-      html`<button class="btn" data-result="${id}">${labels[id]} · ${c[id]}</button>`)}</div>` : ''}
+    ${excluded.length || (!slice.humanOnly && slice.noVerdict) ? html`<div class="tools">Check
+      ${excluded.map(id => html`<button class="btn" data-result="${id}">${labels[id]} · ${c[id]}</button>`)}
+      ${!slice.humanOnly && slice.noVerdict ? html`<button class="btn" data-result="unscored">No verdict · ${slice.noVerdict}</button>` : ''}
+    </div>` : ''}
     ${study.reviewers === 2 ? html`<p>Reviewer agreement · ${a.overlap ?
       a.agreed + ' / ' + a.overlap + ' definite pairs · Cohen’s κ ' + (a.kappa == null ? '—' : a.kappa.toFixed(2)) :
       'No shared definite votes'}</p>` : ''}
@@ -108,13 +155,17 @@ function select(report) {
     ${!slice.humanOnly && (!slice.tpr.n || !slice.tnr.n) ? html`<p class="caution">Both human classes are needed to measure acceptance and rejection.</p>` : ''}
     ${intervals.length ? html`<p class="muted">Intervals · ${intervals.join(' and ')}</p>` : ''}
   </div>`;
-  $('filter').innerHTML = html`${Object.entries(labels).map(([id,label]) => {
-    if (slice.humanOnly && !['all','disputed','unknown','missing','unscored'].includes(id)) return '';
-    if (slice.humanOnly && id === 'unscored') label = 'Labelled';
-    const n = slice.rows.filter(row => matches(row,id)).length;
+  setFilters(slice.rows,labels,!slice.humanOnly && slice.rows.some(r => matches(r,'attention')) ? 'attention' : 'all');
+}
+
+function setFilters(rows,options,initial) {
+  $('filter').innerHTML = html`${Object.entries(options).map(([id,label]) => {
+    if (!comparison && slice.humanOnly && !['all','disputed','unknown','missing','unscored'].includes(id)) return '';
+    if (!comparison && slice.humanOnly && id === 'unscored') label = 'Labelled';
+    const n = rows.filter(row => matches(row,id)).length;
     return html`<option value="${id}">${label} (${n})</option>`;
   })}`;
-  filter(!slice.humanOnly && slice.rows.some(r => matches(r,'attention')) ? 'attention' : 'all');
+  filter(initial);
 }
 
 function filter(id) {
@@ -125,7 +176,7 @@ function filter(id) {
 
 function render(start = 0) {
   const term = $('find').value.trim().toLowerCase();
-  const rows = slice.rows.filter(row => matches(row,$('filter').value) &&
+  const rows = (comparison ?? slice).rows.filter(row => matches(row,$('filter').value) &&
     (row.key.toLowerCase().includes(term) || caseNames.get(row.key)?.toLowerCase().includes(term)));
   offset = start;
   const current = rows.slice(start,start+size);
@@ -134,7 +185,7 @@ function render(start = 0) {
   $('next').disabled = start + size >= rows.length;
   $('position').textContent = (start+1) + '–' + (start+current.length) + ' of ' + rows.length;
   $('rows').innerHTML = !current.length ? html`<p class="muted heading">No matching decisions.</p>` :
-    html`<div class="scroll"><table aria-label="Reviewed cases">
+    comparison ? comparedRows(current,caseNames,changes,labels) : html`<div class="scroll"><table aria-label="Reviewed cases">
     <thead><tr><th>Card</th><th>Reviewer A</th>${study.reviewers === 2 ? html`<th>Reviewer B</th>` : ''}
       ${slice.humanOnly ? '' : html`<th>Judge</th>`}<th>Result</th></tr></thead>
     <tbody>${current.map(row => html`<tr>
@@ -155,15 +206,28 @@ $('agreement').onclick = event => {
   $('filter').focus({preventScroll:true});
 };
 for (const id of ['filter','find']) $(id).oninput = () => render();
-$('back').onclick = () => render(Math.max(0,offset-size));
-$('next').onclick = () => render(offset+size);
-$('sample').onclick = () => load(example());
+function turnPage(start) {
+  render(start);
+  $('title-cases').focus({preventScroll:true});
+  $('title-cases').parentElement.scrollIntoView({block:'start'});
+}
+$('back').onclick = () => turnPage(Math.max(0,offset-size));
+$('next').onclick = () => turnPage(offset+size);
+$('sample').onclick = example;
 $('upload').onclick = () => {
   $('issue').textContent = '';
   dialog.showModal();
 };
 $('close').onclick = () => dialog.close();
 dialog.onclose = () => dialog.querySelector('form').reset();
+async function readFile(file) {
+  if (file.size > 24*1024*1024) throw Error('Choose a JSON file smaller than 24 MB.');
+  const data = parseFile(await file.text());
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw Error('Expected a JSON object in ' + file.name + '. Check the selected file.');
+  }
+  return data;
+}
 dialog.querySelector('form').onsubmit = async event => {
   event.preventDefault();
   $('compare').disabled = true;
@@ -171,9 +235,7 @@ dialog.querySelector('form').onsubmit = async event => {
   try {
     const [key,first,second,third] = await Promise.all(['key','first','second','third'].map(async name => {
       const file = $(name).files[0];
-      if (!file) return null;
-      if (file.size > 24*1024*1024) throw Error('Choose a JSON file smaller than 24 MB.');
-      return parseFile(await file.text());
+      return file ? readFile(file) : null;
     }));
     if (!dialog.open) return;
     load(assess(key,first,second,third),key);
@@ -184,9 +246,112 @@ dialog.querySelector('form').onsubmit = async event => {
 };
 $('download').onclick = () => {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(study)],{type:'application/json'}));
-  link.download = 'judge-validation.json';
+  const report = comparison ? {...study,comparison} : study;
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}));
+  link.download = comparison ? 'judge-comparison.json' : 'judge-validation.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href),5000);
 };
-load(example());
+
+function showComparison() {
+  const versions = judges.map((j,i) => html`<option value="${i}">${versionName(j.info)}</option>`);
+  for (const [id,i] of [['baseline',baseIndex],['candidate',candidateIndex]]) {
+    $(id).innerHTML = html`${versions}`;
+    $(id).value = String(i);
+    const info = judges[i].info;
+    $(id).title = [...new Set([info.source,info.model,info.run].filter(Boolean))].join(' · ');
+  }
+  const {counts,paired,total,rows} = comparison;
+  $('coverage').textContent = paired + ' / ' + total + ' scored by both';
+  $('agreement').innerHTML = comparisonTable(comparison);
+  setFilters(rows,changes,counts.fixed || counts.regressed ? 'changed' : 'all');
+}
+
+$('baseline').onchange = e => {
+  const i = Number(e.target.value);
+  if (candidateIndex === i) candidateIndex = baseIndex;
+  baseIndex = i;
+  select(slice);
+};
+$('candidate').onchange = e => {
+  const i = Number(e.target.value);
+  if (baseIndex === i) baseIndex = candidateIndex;
+  candidateIndex = i;
+  select(slice);
+};
+
+function startComparison() {
+  const metric = judges[baseIndex].metric;
+  const valid = study.reports.filter(r => r.metric === metric);
+  const target = valid.find(r => r.sample === slice.sample && r.track === slice.track) ?? valid[0];
+  select(target,true);
+}
+
+function listJudges() {
+  $('judges').innerHTML = html`${pending.map((j,i) => html`<li>
+    <span>${versionName(j.info)}</span>
+    ${i < judges.length ? '' : html`<button type="button" class="btn" data-remove="${i}">Remove</button>`}
+  </li>`)}`;
+  $('show-comparison').disabled = pending.length < 2 || pending.length === judges.length ||
+    !!$('judge-issue').textContent;
+}
+function addVersions() {
+  pending = judges.slice();
+  $('judge-issue').textContent = '';
+  $('more-keys').disabled = false;
+  judgeDialog.querySelector('form').reset();
+  listJudges();
+  judgeDialog.showModal();
+}
+$('versions').onclick = () => {
+  if (comparison) {
+    comparison = null;
+    select(slice);
+  } else if (judges.length > 1) startComparison();
+  else addVersions();
+};
+$('add-judge').onclick = addVersions;
+$('cancel-judges').onclick = () => judgeDialog.close();
+judgeDialog.onclose = () => { pending = null; };
+$('judges').onclick = event => {
+  const index = event.target.dataset.remove;
+  if (index === undefined || $('more-keys').disabled) return;
+  $('judge-issue').textContent = '';
+  pending.splice(Number(index),1);
+  listJudges();
+};
+$('more-keys').onchange = async event => {
+  const files = Array.from(event.target.files);
+  event.target.value = '';
+  const session = pending;
+  $('more-keys').disabled = true;
+  $('confirm-criterion').checked = false;
+  $('judge-issue').textContent = '';
+  $('show-comparison').disabled = true;
+  try {
+    const next = session.slice();
+    for (const file of files) {
+      const linked = linkJudge(original,await readFile(file));
+      if (next.some(j => j.info.run === linked.info.run)) throw Error('This run is already in the comparison.');
+      next.push(linked);
+    }
+    if (pending === session && judgeDialog.open) session.push(...next.slice(session.length));
+  } catch (error) {
+    if (pending === session) $('judge-issue').textContent = error.message;
+  } finally {
+    if (pending === session) {
+      $('more-keys').disabled = false;
+      listJudges();
+    }
+  }
+};
+judgeDialog.querySelector('form').onsubmit = event => {
+  event.preventDefault();
+  if ($('show-comparison').disabled) return;
+  candidateIndex = Math.max(1,judges.length);
+  judges = pending;
+  judgeDialog.close();
+  startComparison();
+};
+
+example();

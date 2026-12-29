@@ -1,10 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pairedInterval, leaveOneFamilyOut } from '../web/statistics.mjs';
+import { pairedInterval, leaveOneFamilyOut, classRate, groupedRate } from '../web/statistics.mjs';
 import { sample } from '../web/sample.mjs';
 
 const interval = rows => pairedInterval(rows, 'A', 'B', 'safe');
 const sensitivity = rows => leaveOneFamilyOut(rows, 'A', 'B', 'safe');
+
+test('renumbering seven blind groups cannot change the bounds for 4/14', () => {
+  const validation = second => classRate(Array.from({length:14}, (_,i) => ({
+    group:'g' + i%7, status:i%7 === 0 || i%7 === second ? 'tp' : 'fn'
+  })), 'tp', 'fn');
+  const runs = groupedRate([{sum:2,count:2,frequency:2}, {sum:0,count:2,frequency:5}]);
+  assert.equal(runs.method, 'cluster bootstrap');
+  assert.equal(runs.rate, 4/14);
+  assert.deepEqual(runs, validation(1));
+  assert.deepEqual(runs, validation(6));
+});
+
+test('only paired rows in each human class count towards its input groups', () => {
+  const rows = ['tp','tp','tp','fn','tn','unscored','unknown'].map(status => ({status,group:'a'}));
+  assert.deepEqual(classRate(rows,'tp','fn'), {
+    correct:3, n:4, rate:0.75, groups:1, method:null, interval:null
+  });
+  assert.equal(classRate(rows,'tn','fp').method, 'Wilson');
+  rows.push({group:'b',status:'fn'});
+  const positive = classRate(rows,'tp','fn');
+  assert.deepEqual(positive, groupedRate([{sum:3,count:4,frequency:1}, {sum:0,count:1,frequency:1}]));
+  assert.deepEqual(positive.interval, [0,0.75]);
+  assert.equal(positive.rate, 3/5);
+  assert.equal(groupedRate([{sum:1,count:2,frequency:2}]).interval, null);
+});
 
 function pair(id, a, b, attrs = {}) {
   const common = {
