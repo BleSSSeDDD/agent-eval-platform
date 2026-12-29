@@ -37,7 +37,7 @@ def visit(application):
             browser = playwright.chromium.launch(
                 executable_path=os.getenv("CHROMIUM_PATH")
             )
-            page = browser.new_page(base_url=url)
+            page = browser.new_context(base_url=url).new_page()
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             try:

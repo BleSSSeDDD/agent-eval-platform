@@ -1,3 +1,4 @@
+import {canEdit, connect, downloadReport, fetchApi} from './access.mjs';
 import {
   html, message, percent, rateFromPercent, encodeRows, readResponse, gateReason,
   difference, outcome, matchesFilter
@@ -42,7 +43,7 @@ function notify(msg) {
 
 async function api(path, body, method = 'POST') {
   if (demo) throw Error('This action requires the local API.');
-  const response = await fetch('./api/' + path, body === undefined ? {} : {
+  const response = await fetchApi(path, body === undefined ? {} : {
     method, headers: { 'Content-Type': 'application/json' },
     body: typeof body === 'string' ? body : JSON.stringify(body)
   });
@@ -79,9 +80,8 @@ async function load() {
       if (n !== generation) return;
       [config, datasets, runs, evaluators] = state;
     }
-    $('#environment').innerHTML = demo
-      ? html`<span class="status">Public demo</span><a href="https://github.com/BleSSSeDDD/agent-eval-platform">GitHub ↗</a>`
-      : html`<span class="status">Local API</span><a href="./docs">API docs ↗</a>`;
+    if (demo) $('#environment').innerHTML =
+      html`<span class="status">Public demo</span><a href="https://github.com/BleSSSeDDD/agent-eval-platform">GitHub ↗</a>`;
     await route();
   } catch (e) {
     if (n === generation) failure(e);
@@ -163,12 +163,16 @@ function showDataset(data) {
     </section>`;
   $('#dataset').onchange = e => { location.hash = 'datasets/' + e.target.value; };
   $('#save').onclick = () => demo ? save(data.cases, data.id + '.json')
-    : downloadFile('./api/datasets/' + data.id + '/export', data.id + '.json');
+    : downloadReport('datasets/' + data.id + '/export', data.id + '.json').catch(e => notify(e.message));
   $('#template').onclick = () => save(data.cases.map(item => ({id:item.id,output:null})),
     data.id + '.predictions.json');
   if (!demo) {
     $('#import').onclick = () => edit();
     $('#new').onclick = () => edit(data.id);
+    if (!canEdit(config.role)) {
+      $('#new').remove();
+      $('#import').remove();
+    }
   }
 }
 
@@ -247,8 +251,14 @@ function showRuns(view, frame, focus) {
   if (!demo) {
     $('#new').onclick = () => edit(report?.dataset_id ?? 'demo');
     $('#refresh').onclick = load;
+    if (!canEdit(config.role)) $('#new').remove();
   }
   if (!report) {
+    if (!canEdit(config?.role)) {
+      $('#start').parentElement.innerHTML = html`<h2>No runs yet</h2>
+        <p>An editor can start a run in this project.</p><a class="btn" href="#datasets">Browse datasets</a>`;
+      return;
+    }
     $('#start').onclick = async e => {
       const button = e.currentTarget;
       button.disabled = true;
@@ -314,7 +324,9 @@ function inspect(view, frame, focus) {
     <div class="tools"><h2>${name(report.dataset_id)}</h2>${badge(report.version)}<small class="mono muted">${report.id.slice(0, 8)}</small></div>
     <div class="tools">${choices.length ? html`<label class="tools">Compare with
       <select id="baseline"><option value="">None</option>${options(choices, view.baseline, label)}</select></label>` : ''}
-      ${demo ? '' : html`<button class="btn" id="export">${download} Export JSON</button>`}</div></div>
+      <a class="btn" href="./studio.html#analytics?baseline_id=${report.id}">Analytics</a>
+      ${demo ? '' : html`<a class="btn" href="./studio.html#ci?run=${report.id}&baseline=${view.baseline || ''}">Quality gates</a>
+      <button class="btn" id="export">${download} Export JSON</button>`}</div></div>
     <div class="panel">
       <dl class="stats">${fields.map(([title, value]) => html`<div><dt>${title}</dt><dd>${value}</dd></div>`)}</dl>
       ${!report.gate_passed ? html`<p class="note">Recorded gate · ${badge(gateReason(report), 'red')}</p>` : ''}
@@ -338,7 +350,8 @@ function inspect(view, frame, focus) {
       </div>
     </div>`;
   $('#export').onclick = () => demo ? save(byId(runs, report.id), 'run-' + report.id + '.json')
-    : downloadFile('./api/runs/' + report.id + '/export', 'run-' + report.id + '.json');
+    : downloadReport('runs/' + report.id + '/export', 'run-' + report.id + '.json').catch(e => notify(e.message));
+  if (!canEdit(config?.role)) $('#retry')?.remove();
   if ($('#comparison')) $('#comparison').onclick = async e => {
     const button = e.currentTarget, baseline_id = view.baseline;
     button.disabled = true;
@@ -426,7 +439,7 @@ function inspect(view, frame, focus) {
       : html`<p class="muted">No matching cases.</p>`;
     if (!chosen || chosen.error) return;
     const group = $('#details fieldset');
-    group.disabled = view.pending.has(view.focus);
+    group.disabled = view.pending.has(view.focus) || !canEdit(config?.role);
     group.onclick = e => {
       const button = e.target.closest('[data-label]');
       if (!button || group.disabled || workspace.hasAttribute('aria-busy')) return;
@@ -504,7 +517,7 @@ function detail(row, before, runId) {
     p.input_tokens == null ? '' : p.input_tokens + ' in', p.output_tokens == null ? '' : p.output_tokens + ' out'];
   return html`<div class="row"><h2 class="mono">${item.id}</h2>
       <div class="tools"><span class="muted">${timings.filter(Boolean).join(' · ')}</span>
-      ${demo ? '' : html`<a href="./studio.html#traces?run=${runId}&case=${item.id}">Trace ↗</a>`}</div></div>
+      <a href="./studio.html#traces?run=${runId}&case=${item.id}">Trace ↗</a></div></div>
     <div class="tools checks">${badge(item.match)}
     ${[['Output', row.output_ok], ['Tools', row.calls_ok], [row.evaluator_id ? 'Evaluator' : 'Judge', row.judge_ok]].map(([label, ok]) =>
       ok == null ? '' : html`<span>${label} ${verdict(ok)}</span>`)}</div>
@@ -525,7 +538,7 @@ function detail(row, before, runId) {
     ${row.error ? '' : html`<fieldset class="tools"><legend>Human review${demo ? ' · temporary' : ''}</legend>
       ${[['Correct', true], ['Incorrect', false], ['Clear', null]].map(([text, value]) =>
       html`<button class="btn" data-label="${JSON.stringify(value)}" aria-pressed="${value != null && value === row.human_ok}">${text}</button>`)}
-      ${demo ? '' : html`<a href="./studio.html#review?run=${runId}">Review queue ↗</a>`}
+      ${demo ? '' : html`<a href="./studio.html#review?run=${runId}&case=${item.id}">Review queue ↗</a>`}
     </fieldset>`}`;
 }
 
@@ -621,5 +634,7 @@ function edit(datasetId) {
   modal.showModal();
 }
 
-window.addEventListener('hashchange', route);
-load();
+if (await connect(main)) {
+  window.addEventListener('hashchange', route);
+  load();
+}

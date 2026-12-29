@@ -1,0 +1,11 @@
+services:
+  app:
+    environment:
+      EVAL_USERS_FILE: /config/users.json
+    volumes:
+      - type: bind
+        source: ${EVAL_TEAM_FILE:-./.local/users.json}
+        target: /config/users.json
+        read_only: true
+        bind:
+          create_host_path: false

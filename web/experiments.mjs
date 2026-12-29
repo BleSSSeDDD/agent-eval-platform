@@ -1,4 +1,5 @@
 import {percent, rateFromPercent} from './ui.mjs';
+import {downloadReport} from './access.mjs';
 
 const date = value => new Date(value).toLocaleString();
 const short = key => key.slice(0,8);
@@ -168,7 +169,7 @@ export async function mount(root, ctx) {
           <div class="tools">
             ${latest.id === id ? html`<a class="btn" href="#experiments?id=${id}&amp;edit=1">New revision</a>` :
               html`<a class="btn" href="#experiments?id=${latest.id}">Latest revision</a>`}
-            <a class="btn" href="./api/${path}/export" download>Export JSON</a>
+            <a class="btn" href="./api/${path}/export" data-download download>Export JSON</a>
           </div>
         </section>
         <section class="panel padded stack" aria-label="Launch">
@@ -195,6 +196,10 @@ export async function mount(root, ctx) {
     <dialog aria-labelledby="rescore-title"></dialog>`;
 
   find('#experiment').value = latest.id;
+  find('[data-download]').onclick = event => {
+    event.preventDefault();
+    downloadReport(path + '/export', 'experiment-' + id + '.json').catch(e => notify(e.message));
+  };
   find('#revision').value = id;
   for (const select of root.querySelectorAll('select')) {
     select.onchange = () => go('experiments',{id:select.value});

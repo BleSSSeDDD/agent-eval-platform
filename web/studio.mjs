@@ -1,6 +1,10 @@
 import {html, message} from './ui.mjs';
+import {canEdit, connect, fetchApi} from './access.mjs';
 
-const sections = [
+const demo = document.documentElement.hasAttribute('data-demo');
+const sections = demo ? [
+  ['Explore', [['analytics','Analytics'],['traces','Traces']]]
+] : [
   ['Build', [['jobs','Runs & jobs'],['evaluators','Evaluators'],['experiments','Experiments']]],
   ['Inspect', [['analytics','Analytics'],['traces','Traces'],['review','Review queue']]],
   ['Manage', [['ci','Quality gates'],['workspace','Workspace']]]
@@ -19,8 +23,12 @@ function notify(text) {
 }
 
 async function request(path, options, signal) {
+  if (demo) {
+    const {preview} = await import('./preview.mjs');
+    return preview(path);
+  }
   const {body, method, headers, raw, ...other} = options;
-  const response = await fetch('./api/' + path.replace(/^\//,''), {
+  const response = await fetchApi(path, {
     signal, ...other, method:method || (body === undefined ? 'GET' : 'POST'),
     headers: {...(body === undefined ? {} : {'Content-Type':'application/json'}), ...headers},
     body: body === undefined ? undefined : JSON.stringify(body)
@@ -44,7 +52,7 @@ async function route() {
   active?.abort();
   const controller = active = new AbortController();
   const {signal} = controller;
-  const [id, raw] = (location.hash.slice(1) || 'jobs').split('?');
+  const [id, raw] = (location.hash.slice(1) || (demo ? 'analytics' : 'jobs')).split('?');
   const params = new URLSearchParams(raw);
   const title = pages.get(id);
   document.title = (title || 'Unknown page') + ' · Agent Eval';
@@ -63,7 +71,22 @@ async function route() {
     if (!title) throw Error('This page does not exist.');
     const [page,config] = await Promise.all([import('./' + id + '.mjs'), api('config')]);
     if (signal.aborted) return;
+    if (!canEdit(config.role) && ['experiments','evaluators','jobs'].includes(id)) {
+      root.classList.add('read-only');
+      root.addEventListener('submit', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        notify('An editor role is required for this action.');
+      }, true);
+    }
     await page.mount(root,{api,html,notify,signal,go,params,config});
+    if (root.classList.contains('read-only')) {
+      const notice = document.createElement('p');
+      notice.className = 'note';
+      notice.textContent = 'Read-only access. Editors can configure and run evaluations.';
+      root.querySelector('.title-row')?.after(notice);
+      root.querySelectorAll('form :is(input,textarea,button,select)').forEach(el => { el.disabled = true; });
+    }
   } catch (error) {
     if (!signal.aborted) {
       root.innerHTML = html`<div class="title-row"><h1>${title || 'Studio'}</h1></div>
@@ -76,5 +99,7 @@ async function route() {
     if (!signal.aborted) main.setAttribute('aria-busy','false');
   }
 }
-window.addEventListener('hashchange',route);
-route();
+if (await connect(main)) {
+  window.addEventListener('hashchange',route);
+  route();
+}

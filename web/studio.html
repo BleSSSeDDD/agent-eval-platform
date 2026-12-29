@@ -2,15 +2,21 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="theme-color" content="#f6f7fa">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>Studio · Agent Eval</title>
   <link rel="icon" href="./mark.svg">
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./studio.css">
+  <link rel="stylesheet" href="./analytics.css">
+  <link rel="stylesheet" href="./traces.css">
+  <link rel="stylesheet" href="./review.css">
+  <link rel="stylesheet" href="./ci.css">
   <script type="module" src="./studio.mjs"></script>
 </head>
 <body>
+  <button type="button" class="btn skip">Skip to content</button>
   <header class="topbar">
     <div class="container">
       <a class="brand" href="./#runs"><img src="./mark.svg" alt="" width="32" height="32">Agent Eval</a>
@@ -23,7 +29,7 @@
   </header>
   <div class="container studio">
     <nav id="sections" aria-label="Studio"></nav>
-    <main id="workspace" aria-busy="true"><p class="muted">Opening workspace…</p></main>
+    <main tabindex="-1" id="workspace" aria-busy="true"><p class="muted">Opening workspace…</p></main>
   </div>
   <div id="notice" role="status" hidden></div>
 </body>

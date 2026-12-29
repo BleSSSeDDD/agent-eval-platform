@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import UTC
@@ -58,11 +59,27 @@ def _index_run(sql, run):
 
 
 class Store:
-    def __init__(self, *, sqlite_path=None):
+    def __init__(self, *, sqlite_path=None, project_id=None, database_url=None):
         self.catalog = builtins()
-        self.dsn = None if sqlite_path is not None else os.getenv("DATABASE_URL")
+        self.dsn = (
+            None
+            if sqlite_path is not None
+            else database_url or os.getenv("DATABASE_URL")
+        )
         self.path = sqlite_path or os.getenv("EVAL_SQLITE", "agent-eval.sqlite3")
+        self.schema = None
+        if project_id is not None:
+            # Only persisted, server-generated project IDs may reach the filesystem
+            # or SQL identifiers. Never use a project name or a request header here.
+            if not re.fullmatch("[0-9a-f]{32}", project_id):
+                raise ValueError("Invalid project ID")
+            if self.dsn:
+                self.schema = "eval_project_" + project_id
+            else:
+                self.path = f"{self.path}.{project_id}.sqlite3"
         with self.session() as execute:
+            if self.schema:
+                execute(f'CREATE SCHEMA IF NOT EXISTS "{self.schema}"')
             if not self.dsn:
                 execute("PRAGMA journal_mode=WAL")
             execute(
@@ -103,6 +120,13 @@ class Store:
                 self.index_dataset(execute, Dataset.model_validate_json(body))
         job_store.create_tables(self)
 
+    def project(self, key: str):
+        return Store(
+            project_id=key,
+            database_url=self.dsn,
+            sqlite_path=None if self.dsn else self.path,
+        )
+
     @staticmethod
     def index_dataset(execute, dataset):
         execute(
@@ -120,6 +144,9 @@ class Store:
             conn = sqlite3.connect(self.path, timeout=10)
         try:
             with conn:
+                if self.schema:
+                    # Do not fall back to public when a project table is missing.
+                    conn.execute(f'SET LOCAL search_path TO "{self.schema}"')
                 yield lambda sql, params=(): conn.execute(
                     sql.replace("?", "%s") if self.dsn else sql, params
                 )

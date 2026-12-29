@@ -107,3 +107,13 @@ export function message(detail) {
     [item.loc.slice(1).join('.'), item.msg].filter(Boolean).join(' · ')
   ).join('\n');
 }
+
+// Hashes identify runs and Studio views. Moving focus must preserve the route.
+if (typeof document !== 'undefined') {
+  document.querySelector('.skip')?.addEventListener('click', () => {
+    const target = document.querySelector('main');
+    if (!target || target.inert) return;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'start'});
+  });
+}
