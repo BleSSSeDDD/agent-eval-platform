@@ -1,9 +1,11 @@
 import json
 import os
+from importlib.util import find_spec
 
 import httpx
 from pydantic import Field
 
+from .core import comparable
 from .models import Case, Model, Prediction, Report
 
 
@@ -52,16 +54,30 @@ class Ollama:
             raise httpx.DecodingError("invalid judge response") from exc
 
 
-def export_traces(report: Report) -> None:
+def validate_export() -> bool:
+    """Only an explicit destination opts a run into sending traces."""
     base = os.getenv("LANGFUSE_BASE_URL")
     if not base:
-        return
-
-    from langfuse import Langfuse
-
+        return False
+    try:
+        url = httpx.URL(base)
+    except httpx.InvalidURL as exc:
+        raise ValueError("invalid Langfuse destination") from exc
+    if url.scheme not in {"https", "http"} or not url.host or url.userinfo:
+        raise ValueError("invalid Langfuse destination")
     if not os.getenv("LANGFUSE_PUBLIC_KEY") or not os.getenv("LANGFUSE_SECRET_KEY"):
         raise ValueError("Langfuse requires public and secret keys")
-    client = Langfuse(base_url=base)
+    if find_spec("langfuse") is None:
+        raise ValueError("install requirements-integrations.txt for Langfuse")
+    return True
+
+
+def export_traces(report: Report) -> None:
+    if not validate_export():
+        return
+    from langfuse import Langfuse
+
+    client = Langfuse(base_url=os.environ["LANGFUSE_BASE_URL"])
     for result in report.results:
         with client.start_as_current_observation(
             name=result.case.id,
@@ -74,9 +90,24 @@ def export_traces(report: Report) -> None:
                 "judge_error": result.judge_error,
             },
         ):
-            client.score_current_trace(name="passed", value=int(result.passed))
+            if comparable(result):
+                client.score_current_trace(name="passed", value=int(result.passed))
             if result.judge_ok is not None:
                 client.score_current_trace(
                     name="judge", value=int(result.judge_ok), comment=result.reason
                 )
     client.flush()
+
+
+def try_export(report: Report) -> Report:
+    """Allow a failed SDK call to be retried without re-evaluating the run."""
+    try:
+        export_traces(report)
+    except Exception as exc:  # noqa: BLE001 - isolate SDK failures from the run
+        # SDK exceptions may include private URLs, headers and request bodies.
+        status = "failed"
+        error = f"Langfuse export failed ({type(exc).__name__})"
+    else:
+        status = "sent" if os.getenv("LANGFUSE_BASE_URL") else "disabled"
+        error = None
+    return report.model_copy(update={"export_status": status, "export_error": error})

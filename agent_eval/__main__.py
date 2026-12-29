@@ -1,12 +1,13 @@
 import argparse
 import sys
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import httpx
 from pydantic import TypeAdapter
 
-from .core import evaluate
-from .integrations import Ollama, export_traces
+from .core import comparable, evaluate
+from .integrations import Ollama, try_export, validate_export
 from .models import DatasetInput, Prediction, Report, RunInput
 from .store import Store, builtins, identify, read_cases
 
@@ -15,6 +16,7 @@ def markdown(report: Report) -> str:
     gate = "PASS" if report.gate_passed else "FAIL"
     rows = [
         f"### {gate} · {report.passed}/{report.total} cases · minimum {report.min_pass:.1%}",
+        f"Scored {report.scored}/{report.total} · errors {report.errors}",
         "",
         "| Case | Result | Issues |",
         "| --- | --- | --- |",
@@ -31,15 +33,34 @@ def markdown(report: Report) -> str:
             issues.append("output")
         if item.case.match == "judge" and item.judge_ok is False:
             issues.append("judge")
-        result = "pass" if item.passed else "fail"
+        result = ("pass" if item.passed else "fail") if comparable(item) else "unscored"
         rows.append(f"| {item.case.id} | {result} | {', '.join(issues)} |")
-    for title, ids in (("Regressions", report.regressions), ("Improvements", report.improvements)):
+    for title, ids in (
+        ("Regressions", report.regressions),
+        ("Improvements", report.improvements),
+        ("Excluded from comparison", report.excluded),
+    ):
         if ids:
             rows.extend(["", f"**{title}** " + ", ".join(ids)])
     return "\n".join(rows)
 
 
+def write_report(report: Report, path: Path) -> None:
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temp = Path(stream.name)
+    try:
+        temp.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def run(args) -> Report:
+    if args.report and args.report.resolve() in {
+        path.resolve() for path in (args.baseline, args.dataset, args.predictions) if path
+    }:
+        raise ValueError("use a separate output file for the report")
+    export = validate_export()
     catalog = builtins()
     data = catalog["demo"]
     if args.dataset:
@@ -55,16 +76,26 @@ def run(args) -> Report:
         predictions=predictions,
         min_pass=args.min_pass,
         judge=args.judge,
+        baseline_id=baseline.id if baseline else None,
     )
     report = evaluate(data, payload, baseline, Ollama() if args.judge else None)
-    if args.save:
-        store = Store()
+    if export:
+        report.export_status = "pending"
+    store = Store() if args.save else None
+    if store:
         if data.id not in catalog:
             store.add_dataset(data)
+        if baseline:
+            store.save(baseline, if_absent=True)
         store.save(report)
     if args.report:
-        args.report.write_text(report.model_dump_json(indent=2), encoding="utf-8")
-    export_traces(report)
+        write_report(report, args.report)
+    if export:
+        report = try_export(report)
+        if store:
+            store.update_export(report)
+        if args.report:
+            write_report(report, args.report)
     return report
 
 
@@ -81,10 +112,13 @@ def main(argv=None):
     parser.add_argument("--save", action="store_true", help="save to the UI history")
     try:
         report = run(parser.parse_args(argv))
-    except (ValueError, OSError, httpx.HTTPError) as exc:
+    except (ValueError, OSError, LookupError, httpx.HTTPError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     print(markdown(report))
+    if report.export_error:
+        print(report.export_error, file=sys.stderr)
+        return 2
     return 0 if report.gate_passed else 1
 
 

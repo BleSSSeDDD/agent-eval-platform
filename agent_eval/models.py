@@ -127,6 +127,7 @@ class Calibration(Model):
 class Comparison(Model):
     regressions: list[Key]
     improvements: list[Key]
+    excluded: list[Key] = Field(default_factory=list, exclude_if=lambda ids: not ids)
 
 
 class Summary(Model):
@@ -136,6 +137,7 @@ class Summary(Model):
     created_at: datetime
     total: int
     passed: int
+    scored: int | None = None
     pass_rate: Rate
     gate_passed: bool
     judge_model: str | None
@@ -145,6 +147,8 @@ class Summary(Model):
     input_tokens: int | None
     output_tokens: int | None
     cost_usd: float | None
+    export_status: Literal["disabled", "pending", "sent", "failed"] = "disabled"
+    export_error: str | None = None
 
 
 class Report(Summary, Comparison):

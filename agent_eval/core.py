@@ -50,37 +50,43 @@ def vacancy_counts(value) -> Counter:
     )
 
 
+def deterministic(case: Case, prediction: Prediction) -> tuple[bool | None, bool | None]:
+    if prediction.error is not None:
+        return None, None
+
+    def calls(items):
+        keys = [canonical(item.model_dump()) for item in items]
+        return keys if case.ordered else Counter(keys)
+
+    calls_ok = None if case.calls is None else calls(case.calls) == calls(prediction.calls)
+    output_ok = None
+    if case.match == "exact":
+        output_ok = canonical(case.expected) == canonical(prediction.output)
+    elif case.match == "vacancies":
+        try:
+            output_ok = vacancy_counts(case.expected) == vacancy_counts(prediction.output)
+        except ValidationError:
+            output_ok = False
+    return output_ok, calls_ok
+
+
 def check(case: Case, prediction: Prediction, judge=None) -> Result:
-    calls_ok = output_ok = judge_ok = judge_error = reason = None
-    if not prediction.error:
-        if case.calls is not None:
-
-            def calls(items):
-                keys = [canonical(item.model_dump()) for item in items]
-                return keys if case.ordered else Counter(keys)
-
-            calls_ok = calls(case.calls) == calls(prediction.calls)
-        if case.match == "exact":
-            output_ok = canonical(case.expected) == canonical(prediction.output)
-        elif case.match == "vacancies":
-            try:
-                output_ok = vacancy_counts(case.expected) == vacancy_counts(prediction.output)
-            except ValidationError:
-                output_ok = False
-        if judge:
-            try:
-                verdict = judge(case, prediction)
-                judge_ok, reason = verdict.passed, verdict.reason
-            except httpx.HTTPStatusError as exc:
-                judge_error = f"Ollama judge returned HTTP {exc.response.status_code}"
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                judge_error = f"Ollama judge failed ({type(exc).__name__})"
+    output_ok, calls_ok = deterministic(case, prediction)
+    judge_ok = judge_error = reason = None
+    if judge and prediction.error is None:
+        try:
+            verdict = judge(case, prediction)
+            judge_ok, reason = verdict.passed, verdict.reason
+        except httpx.HTTPStatusError as exc:
+            judge_error = f"Ollama judge returned HTTP {exc.response.status_code}"
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            judge_error = f"Ollama judge failed ({type(exc).__name__})"
 
     # A model's opinion cannot override a deterministic check.
     correct = judge_ok if case.match == "judge" else output_ok
     return Result(
-        case=case,
-        prediction=prediction,
+        case=case.model_copy(deep=True),
+        prediction=prediction.model_copy(deep=True),
         output_ok=output_ok,
         calls_ok=calls_ok,
         judge_ok=judge_ok,
@@ -106,17 +112,92 @@ def calibrate(results: list[Result]) -> Calibration:
     )
 
 
-def compare(results: list[Result], judge_model: str | None, baseline: Report) -> Comparison:
-    if judge_model != baseline.judge_model or case_fingerprint(
-        r.case for r in results
-    ) != case_fingerprint(r.case for r in baseline.results):
+def comparable(result: Result) -> bool:
+    # A missing advisory judgement does not invalidate an exact check.
+    return result.error is None and (result.case.match != "judge" or result.judge_ok is not None)
+
+
+def validate_baseline(cases: list[Case], judge_model: str | None, baseline: Report) -> None:
+    if (
+        judge_model != baseline.judge_model
+        or len(cases) != len(baseline.results)
+        or len({r.case.id for r in baseline.results}) != len(cases)
+        or case_fingerprint(cases) != case_fingerprint(r.case for r in baseline.results)
+    ):
         raise ValueError("comparison requires identical cases and judge model")
 
-    previous = {r.case.id for r in baseline.results if r.passed}
-    current = {r.case.id for r in results if r.passed}
-    return Comparison(
-        regressions=sorted(previous - current), improvements=sorted(current - previous)
-    )
+    # A baseline can be supplied as an external JSON file. Verify its evidence
+    # without running an agent or asking the judge a second time.
+    for row in baseline.results:
+        output, calls = deterministic(row.case, row.prediction)
+        correct = row.judge_ok if row.case.match == "judge" else output
+        judged = judge_model is not None and row.error is None
+        if (
+            row.case.id != row.prediction.id
+            or row.error != row.prediction.error
+            or row.output_ok != output
+            or row.calls_ok != calls
+            or row.passed != (correct is True and calls is not False)
+            or (row.case.match == "judge" and judge_model is None)
+            or judged != (row.judge_ok is not None or row.judge_error is not None)
+            or (row.judge_error is not None and row.judge_ok is not None)
+        ):
+            raise ValueError(f"inconsistent baseline evidence for case {row.case.id}")
+    total = len(baseline.results)
+    passed = sum(row.passed for row in baseline.results)
+    errors = sum(row.error is not None or row.judge_error is not None for row in baseline.results)
+    if (
+        not total
+        or baseline.total != total
+        or baseline.passed != passed
+        or baseline.errors != errors
+        or baseline.pass_rate != passed / total
+        or baseline.scored not in (None, sum(map(comparable, baseline.results)))
+        or baseline.calibration != calibrate(baseline.results)
+    ):
+        raise ValueError("inconsistent baseline totals")
+    if baseline.gate_passed and (
+        baseline.pass_rate < baseline.min_pass or errors or baseline.regressions
+    ):
+        raise ValueError("inconsistent baseline gate")
+
+
+def _difference(results: list[Result], baseline: Report) -> Comparison:
+    previous = {row.case.id: row for row in baseline.results}
+    changes = Comparison(regressions=[], improvements=[])
+    for row in results:
+        prior = previous[row.case.id]
+        if not comparable(row) or not comparable(prior):
+            changes.excluded.append(row.case.id)
+        elif prior.passed != row.passed:
+            (changes.improvements if row.passed else changes.regressions).append(row.case.id)
+    changes.regressions.sort()
+    changes.improvements.sort()
+    changes.excluded.sort()
+    return changes
+
+
+def compare(results: list[Result], judge_model: str | None, baseline: Report) -> Comparison:
+    validate_baseline([r.case for r in results], judge_model, baseline)
+    return _difference(results, baseline)
+
+
+def match_predictions(cases: list[Case], items: list[Prediction]) -> dict[str, Prediction]:
+    expected = {case.id for case in cases}
+    counts = Counter(item.id for item in items)
+    problems = []
+    for label, keys in (
+        ("missing", expected - counts.keys()),
+        ("unexpected", counts.keys() - expected),
+        ("duplicate", {key for key, count in counts.items() if count > 1}),
+    ):
+        if keys:
+            sample = ", ".join(sorted(keys)[:10])
+            rest = f" (+{len(keys) - 10} more)" if len(keys) > 10 else ""
+            problems.append(f"{label} [{sample}]{rest}")
+    if problems:
+        raise ValueError("provide exactly one prediction per case id. " + ". ".join(problems))
+    return {item.id: item for item in items}
 
 
 def usage(predictions: list[Prediction]) -> dict:
@@ -147,6 +228,14 @@ def evaluate(
     ):
         raise ValueError("enable a configured Ollama judge for this run")
 
+    if request.dataset_id != dataset.id:
+        raise ValueError("request and dataset IDs differ")
+    if request.baseline_id and (not baseline or request.baseline_id != baseline.id):
+        raise ValueError("request and baseline IDs differ")
+    model = judge.model if judge else None
+    if baseline:
+        validate_baseline(dataset.cases, model, baseline)
+
     if request.predictions is None:
         if dataset.id != "demo" or request.version not in {"v1", "v2"}:
             raise ValueError("predictions are required outside the v1/v2 demo")
@@ -156,19 +245,13 @@ def evaluate(
     else:
         items = request.predictions
 
-    by_id = {item.id: item for item in items}
-    if len(by_id) != len(items) or by_id.keys() != {case.id for case in dataset.cases}:
-        raise ValueError("provide exactly one prediction per case id")
-
+    by_id = match_predictions(dataset.cases, items)
     results = [check(case, by_id[case.id], judge) for case in dataset.cases]
     passed = sum(item.passed for item in results)
     errors = sum(item.error is not None or item.judge_error is not None for item in results)
     rate = passed / len(results)
-    model = judge.model if judge else None
     diff = (
-        compare(results, model, baseline)
-        if baseline
-        else Comparison(regressions=[], improvements=[])
+        _difference(results, baseline) if baseline else Comparison(regressions=[], improvements=[])
     )
     return Report(
         id=uuid4().hex,
@@ -177,6 +260,7 @@ def evaluate(
         version=request.version,
         total=len(results),
         passed=passed,
+        scored=sum(map(comparable, results)),
         pass_rate=rate,
         min_pass=request.min_pass,
         errors=errors,

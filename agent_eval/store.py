@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from . import pages
 from .core import calibrate, case_fingerprint
 from .models import Case, Dataset, DatasetInput, Report, Summary
 
@@ -53,6 +54,23 @@ class Store:
                 "(run_id TEXT, case_id TEXT, human_ok INTEGER, PRIMARY KEY(run_id, case_id))"
             )
 
+            pages.create_index_tables(execute)
+            execute(
+                "CREATE TABLE IF NOT EXISTS eval_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL)"
+            )
+            missing = execute(
+                "SELECT body FROM eval_datasets WHERE id NOT IN (SELECT id FROM eval_catalog)"
+            ).fetchall()
+            for (body,) in missing:
+                self.index_dataset(execute, Dataset.model_validate_json(body))
+
+    @staticmethod
+    def index_dataset(execute, dataset):
+        execute(
+            "INSERT INTO eval_catalog VALUES (?,?,?) ON CONFLICT(id) DO NOTHING",
+            (dataset.id, dataset.name, len(dataset.cases)),
+        )
+
     @contextmanager
     def session(self):
         if self.dsn:
@@ -71,9 +89,11 @@ class Store:
 
     def datasets(self):
         with self.session() as execute:
-            custom = execute("SELECT body FROM eval_datasets").fetchall()
+            custom = execute(
+                "SELECT id,name,size FROM eval_catalog ORDER BY name,id"
+            ).fetchall()
         return [info(item) for item in self.catalog.values()] + [
-            info(Dataset.model_validate_json(body)) for (body,) in custom
+            {"id": key, "name": name, "count": count} for key, name, count in custom
         ]
 
     def add_dataset(self, payload: DatasetInput):
@@ -85,29 +105,85 @@ class Store:
                 "INSERT INTO eval_datasets VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
                 (dataset.id, dataset.model_dump_json()),
             )
-            row = execute("SELECT body FROM eval_datasets WHERE id = ?", (dataset.id,)).fetchone()
-        return info(Dataset.model_validate_json(row[0]))
+            row = execute(
+                "SELECT body FROM eval_datasets WHERE id = ?", (dataset.id,)
+            ).fetchone()
+            stored = Dataset.model_validate_json(row[0])
+            self.index_dataset(execute, stored)
+        return info(stored)
 
     def dataset(self, key: str) -> Dataset:
         if key in self.catalog:
             return self.catalog[key]
         with self.session() as execute:
-            row = execute("SELECT body FROM eval_datasets WHERE id = ?", (key,)).fetchone()
+            row = execute(
+                "SELECT body FROM eval_datasets WHERE id = ?", (key,)
+            ).fetchone()
         if row is None:
             raise LookupError("dataset not found")
         return Dataset.model_validate_json(row[0])
 
-    def save(self, report: Report):
+    def save(self, report: Report, *, if_absent=False):
         summary = report.model_dump_json(include=set(Summary.model_fields))
         with self.session() as execute:
-            execute(
-                "INSERT INTO eval_runs VALUES (?, ?, ?, ?)",
-                (report.id, report.created_at.isoformat(), summary, report.model_dump_json()),
+            inserted = execute(
+                "INSERT INTO eval_runs VALUES (?, ?, ?, ?)"
+                + (" ON CONFLICT(id) DO NOTHING" if if_absent else ""),
+                (
+                    report.id,
+                    report.created_at.isoformat(),
+                    summary,
+                    report.model_dump_json(),
+                ),
             )
+            if not inserted.rowcount:
+                body = execute(
+                    "SELECT body FROM eval_runs WHERE id=?", (report.id,)
+                ).fetchone()[0]
+                stored = Report.model_validate_json(body)
+                exclude = {
+                    "results": {"__all__": {"human_ok"}},
+                    "calibration": True,
+                    "export_status": True,
+                    "export_error": True,
+                }
+                if stored.model_dump(exclude=exclude) != report.model_dump(
+                    exclude=exclude
+                ):
+                    raise ValueError("run ID conflicts with existing history")
+                return
+            pages.index_report(execute, report)
+            for item in report.results:
+                if item.human_ok is not None:
+                    execute(
+                        "INSERT INTO eval_labels VALUES (?,?,?)",
+                        (report.id, item.case.id, int(item.human_ok)),
+                    )
+
+    def update_export(self, report: Report):
+        with self.session() as execute:
+            execute(
+                "UPDATE eval_runs SET body=?,summary=? WHERE id=?",
+                (
+                    report.model_dump_json(),
+                    report.model_dump_json(include=set(Summary.model_fields)),
+                    report.id,
+                ),
+            )
+            execute(
+                "UPDATE eval_headers SET header=? WHERE run_id=?",
+                (pages.header(report), report.id),
+            )
+
+    def page(self, key, **options):
+        with self.session() as execute:
+            return pages.page(execute, key, **options)
 
     def runs(self):
         with self.session() as execute:
-            rows = execute("SELECT summary FROM eval_runs ORDER BY created DESC").fetchall()
+            rows = execute(
+                "SELECT summary FROM eval_runs ORDER BY created DESC"
+            ).fetchall()
         return [Summary.model_validate_json(body) for (body,) in rows]
 
     def report(self, key: str) -> Report:
@@ -127,17 +203,25 @@ class Store:
         report.calibration = calibrate(report.results)
         return report
 
-    def label(self, key: str, case_id: str, value: bool | None) -> Report:
-        report = self.report(key)
-        result = next((item for item in report.results if item.case.id == case_id), None)
-        if result is None:
-            raise LookupError("case not found")
-        if result.error is not None:
-            raise ValueError("cannot label a failed prediction")
+    def patch_label(self, key: str, case_id: str, value: bool | None):
         with self.session() as execute:
+            pages.read_header(execute, key)
+            result = execute(
+                "SELECT model_error FROM eval_results WHERE run_id=? AND case_id=?",
+                (key, case_id),
+            ).fetchone()
+            if result is None:
+                raise LookupError("case not found")
+            if result[0]:
+                raise ValueError("cannot label a failed prediction")
             execute(
                 "INSERT INTO eval_labels VALUES (?, ?, ?) ON CONFLICT(run_id, case_id) "
                 "DO UPDATE SET human_ok = excluded.human_ok",
                 (key, case_id, None if value is None else int(value)),
             )
+            labelled, calibration = pages.progress(execute, key)
+        return {"human_ok": value, "labelled": labelled, "calibration": calibration}
+
+    def label(self, key: str, case_id: str, value: bool | None) -> Report:
+        self.patch_label(key, case_id, value)
         return self.report(key)
