@@ -19,12 +19,13 @@ function notify(text) {
 }
 
 async function request(path, options, signal) {
-  const {body, method, headers, ...other} = options;
+  const {body, method, headers, raw, ...other} = options;
   const response = await fetch('./api/' + path.replace(/^\//,''), {
     signal, ...other, method:method || (body === undefined ? 'GET' : 'POST'),
     headers: {...(body === undefined ? {} : {'Content-Type':'application/json'}), ...headers},
     body: body === undefined ? undefined : JSON.stringify(body)
   });
+  if (raw && response.ok) return response.text();
   const result = await response.json().catch(() => null);
   if (!response.ok) {
     throw Object.assign(new Error(message(result?.detail || response.statusText)), {status: response.status});

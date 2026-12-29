@@ -1,0 +1,65 @@
+.analytics { --plot-color: var(--accent); }
+.analytics .filters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+.analytics .filters select { text-overflow:ellipsis; font-weight:400; }
+.analytics .metric-tabs { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:8px; }
+.analytics .metric-tabs button {
+  text-align:left; padding:10px 12px; border:1px solid var(--line); background:white; border-radius:8px;
+  min-width:0; display:grid; align-content:start; gap:4px;
+}
+.analytics .metric-tabs button[aria-pressed=true], .analytics .metric-tabs button:hover {
+  border-color:var(--accent); background:var(--tint);
+}
+.analytics .metric-tabs strong { font-size:clamp(16px,1.5vw,21px); letter-spacing:-.03em; }
+.analytics .metric-tabs svg { display:block; width:100%; height:24px; }
+.analytics .metric-tabs span { font-size:12px; }
+.analytics .better { color:var(--green); }
+.analytics .worse { color:var(--red); }
+.analytics .plot-layout { display:grid; grid-template-columns:minmax(0,1fr) 248px; gap:18px; }
+.analytics .plot { min-width:0; }
+.analytics .plot svg { width:100%; display:block; }
+.analytics .plot text { fill:var(--muted); font:12px "Segoe UI",sans-serif; }
+.analytics .series { stroke:var(--plot-color); stroke-width:2.5; fill:none; stroke-linejoin:round; }
+.analytics .area { fill:var(--plot-color); opacity:.075; }
+.analytics .mark { fill:white; stroke:var(--plot-color); stroke-width:2; }
+.analytics .missing { fill:var(--muted); }
+.analytics .axis { stroke:var(--line); }
+.analytics .baseline { stroke:var(--muted); stroke-width:1.5; stroke-dasharray:5 4; }
+.analytics .target { cursor:pointer; outline:none; }
+.analytics .target rect { fill:transparent; }
+.analytics .target:hover rect { fill:#4f46e509; }
+.analytics .target:focus-visible rect { stroke:var(--accent); }
+.analytics .target[aria-pressed=true] .mark { fill:var(--plot-color); stroke:white; stroke-width:1.5; r:5.5px; }
+.analytics .target[aria-pressed=true] rect { fill:#4f46e512; }
+.analytics .legend { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:center; font-size:12px; color:var(--muted); }
+.analytics .legend span::before { content:""; display:inline-block; width:16px; border-top:2px solid var(--plot-color); vertical-align:middle; margin-right:6px; }
+.analytics .legend .prior::before { border-top:2px dashed var(--muted); }
+.analytics .plot-empty { padding:54px 12px; text-align:center; color:var(--muted); background:#f7f8fb; border-radius:8px; }
+.analytics .inspect { background:#f7f8fb; border-radius:8px; padding:14px; align-self:start; gap:10px; }
+.analytics .inspect dl { display:grid; grid-template-columns:1fr auto; gap:4px 12px; }
+.analytics .inspect dd { font-size:13px; text-align:right; }
+.analytics .inspect small { display:block; }
+.analytics .inspect .row { align-items:baseline; }
+.analytics .inspect .tools { gap:3px 12px; font-size:13px; }
+.analytics .scroll th, .analytics .scroll td { padding:10px 13px; }
+.analytics td small { display:block; font-size:12px; }
+.analytics .runs tr[aria-current=true] td { background:var(--tint); }
+.analytics .runs :is(td,th):first-child { position:sticky; left:0; background:white; border-right:1px solid var(--line); }
+.analytics .runs th:first-child { background:#fafbfc; }
+.analytics .version { display:block; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+.analytics .range { width:170px; display:block; }
+.analytics .range line { stroke-width:6; stroke-linecap:round; }
+.analytics .range circle { fill:var(--accent); stroke:white; stroke-width:1.5; }
+.analytics .range .interval { stroke:#a6a4fb; }
+@media (max-width:1180px) {
+  .analytics .filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .analytics .metric-tabs { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (max-width:800px) {
+  .analytics .plot-layout { grid-template-columns:minmax(0,1fr); }
+}
+@media (max-width:540px) {
+  .analytics .metric-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .analytics .filters { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .analytics .version { max-width:110px; }
+  .analytics .metric-tabs button { padding:8px; }
+}
