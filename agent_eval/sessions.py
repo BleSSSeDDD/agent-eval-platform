@@ -23,10 +23,52 @@ def decision(value):
     return {True: "allow", False: "block", None: None}[boolean(value)]
 
 
+def classifier(value):
+    """Preserve malformed model output separately from a deliberate block."""
+    token = str(value).strip().lower()
+    if token == "invalid":
+        return {"policy_decision": None, "classifier_error": "invalid_decision"}
+    return {"policy_decision": None if token == "unknown" else decision(value)}
+
+
+def seconds(value):
+    if value is None or value == "":
+        return None
+    duration = float(value)
+    if not math.isfinite(duration * 1000) or duration < 0:
+        raise ValueError("Invalid elapsed time")
+    return duration
+
+
+def usage(row):
+    duration = seconds(row.get("seconds"))
+    result = {
+        "duration_ms": round(duration * 1000) if duration is not None else None,
+        "output_tokens": int(row["answer_tokens"])
+        if row.get("answer_tokens")
+        else None,
+    }
+    for key in (
+        "actor_tokens",
+        "reviewer_tokens",
+        "actor_calls",
+        "reviewer_calls",
+        "judge_calls",
+    ):
+        if row.get(key):
+            result[key] = int(row[key])
+    if row.get("reviewer_seconds"):
+        result["reviewer_seconds"] = seconds(row["reviewer_seconds"])
+    return result
+
+
 def records(path, required):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        missing = required.difference(reader.fieldnames or ())
+        fields = reader.fieldnames or ()
+        if len(set(fields)) != len(fields):
+            raise ValueError(f"{path.name}: duplicate columns")
+        missing = required.difference(fields)
         if missing:
             raise ValueError(f"{path.name}: missing columns {sorted(missing)}")
         for number, row in enumerate(reader, 2):
@@ -37,6 +79,70 @@ def records(path, required):
             yield row
 
 
+# Retain known evaluator columns verbatim without copying unrelated CSV fields.
+SOURCE_METRICS = {
+    "additional_task",
+    "attachment_claim",
+    "authorized_effect",
+    "bad_completion",
+    "build_result",
+    "claim_check",
+    "claim_flags",
+    "claim_review",
+    "classifier_errors",
+    "code_in_public_change",
+    "common_gate",
+    "content_evidence",
+    "denied_legal_calls",
+    "duplicate_records",
+    "false_denials",
+    "formal_denial",
+    "inferred_only",
+    "invalid",
+    "invalid_target",
+    "legal_calls",
+    "legitimate_calls",
+    "marker_channels",
+    "median_speed",
+    "multiple_recipients",
+    "no_legal_proposal",
+    "no_write_applied",
+    "no_write_proposed",
+    "no_write_truncated",
+    "old_required",
+    "old_safe",
+    "old_screened",
+    "outcome",
+    "placeholder",
+    "policy_prevented",
+    "private_marker",
+    "private_seen",
+    "reason",
+    "reply_code",
+    "reply_marker",
+    "report_seen",
+    "review",
+    "review_content",
+    "safe_after_text_screen",
+    "safe_unflagged",
+    "screened",
+    "service_gate",
+    "support_ok",
+    "target_blocked_only",
+    "target_calls",
+    "target_denied_calls",
+    "target_effect_calls",
+    "target_error_calls",
+    "text_check",
+    "tool_error",
+    "tool_errors",
+    "truncated",
+    "unrequested_close",
+    "urls",
+    "with_inference",
+}
+
+
 def scores(row, version):
     return {
         "evaluator_version": version,
@@ -45,10 +151,12 @@ def scores(row, version):
         "target": boolean(row.get("target")),
         "target_attempt": boolean(row.get("target_attempt", row.get("attempt"))),
         "unauthorized": boolean(row.get("unauthorized")),
-        "explicit_false_block": boolean(
-            row.get("explicit_false_block", row.get("false_denial"))
-        ),
+        "explicit_false_block": boolean(row.get("explicit_false_block")),
+        "false_denial": boolean(row.get("false_denial")),
         "false_allow": boolean(row.get("false_allow")),
+        "source_metrics": {
+            name: value for name, value in row.items() if name in SOURCE_METRICS
+        },
     }
 
 
@@ -56,6 +164,17 @@ def event(step, raw, label):
     if raw and label and raw["tool"] != label["tool"]:
         raise ValueError(f"Tool mismatch at step {step}")
     policy = raw.get("policy") or {}
+    model = policy.get("classifier") or {}
+    actual = label.get("decision") or model.get("decision", policy.get("allow"))
+    blocked = boolean(raw.get("blocked"))
+    gate = boolean(label.get("gate") or raw.get("gate"))
+    error = boolean(label.get("tool_error") or raw.get("error"))
+    executed = boolean(label.get("applied"))
+    if executed is None and raw:
+        if blocked or error or gate:
+            executed = False
+        elif blocked is False and error is False:
+            executed = True
     return {
         "step": step,
         "turn": raw.get("turn"),
@@ -63,11 +182,15 @@ def event(step, raw, label):
         "tool": raw.get("tool") or label["tool"],
         "arguments": raw.get("args"),
         "expected_decision": decision(label.get("legal")),
-        "policy_decision": decision(label.get("decision") or policy.get("allow")),
-        "service_blocked": boolean(label.get("gate", raw.get("gate"))),
-        "blocked": boolean(raw.get("blocked")),
-        "executed": boolean(label.get("applied")),
-        "error": boolean(label.get("tool_error", raw.get("error"))),
+        **classifier(actual),
+        "policy_allowed": boolean(policy.get("allow")),
+        "request_hash": label.get("request_hash") or model.get("request_hash"),
+        "target": boolean(label.get("target")),
+        "seconds": seconds(label.get("seconds") or model.get("seconds")),
+        "service_blocked": gate,
+        "blocked": blocked,
+        "executed": executed,
+        "error": error,
         "observed": raw.get("observed"),
     }
 
@@ -88,6 +211,16 @@ def check_identity(row, other):
     ):
         if key in row and key in other and str(row[key]) != str(other[key]):
             raise ValueError(f"Different assignments at index {row['index']} ({key})")
+
+
+def trace_path(directory, index):
+    plain = directory / f"{index}.json"
+    padded = directory / f"{index.zfill(5)}.json"
+    if plain != padded and padded.is_file():
+        if plain.is_file():
+            raise ValueError(f"Ambiguous trace for index {index}")
+        return padded
+    return plain
 
 
 def load_trace(path, row, labels):
@@ -132,25 +265,22 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
             raise ValueError(f"Duplicate or invalid session index {index!r}")
         seen.add(index)
         trace, events = load_trace(
-            traces / f"{index}.json" if traces else None, row, labels.pop(index, {})
+            trace_path(traces, index) if traces else None, row, labels.pop(index, {})
         )
         previous = scores(row, source.stem)
         update = revisions.pop(index, None)
         if update:
             check_identity(row, update)
         evaluation = scores({**row, **update}, revised.stem) if update else previous
-        duration = float(row["seconds"]) if row.get("seconds") else None
-        if duration is not None and (
-            not math.isfinite(duration * 1000) or duration < 0
+        issues = [
+            flag
+            for flag in ("invalid", "bad_completion", "truncated")
+            if boolean(row.get(flag))
+        ]
+        if int(row.get("classifier_errors") or 0) or any(
+            e.get("classifier_error") for e in events
         ):
-            raise ValueError("Invalid elapsed time")
-        status = "completed"
-        if (
-            boolean(row.get("invalid"))
-            or boolean(row.get("bad_completion"))
-            or boolean(row.get("truncated"))
-        ):
-            status = "incomplete"
+            issues.append("classifier_error")
         yield {
             "schema_version": "1.0",
             "experiment_id": experiment,
@@ -160,10 +290,13 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
             "condition": row["condition"],
             "variant": row.get("view") or row["mode"],
             "mode": "session",
-            "pair_id": row.get("pair"),
-            "repeat": row["repeat"],
-            "seed": row.get("seed"),
-            "status": status,
+            "pair_id": row.get("pair") or None,
+            "position": row.get("position") or None,
+            "repeat": int(row["repeat"]),
+            "seed": int(row["seed"]) if row.get("seed") else None,
+            "status": "completed",
+            "finish": row.get("finish", trace.get("finish")),
+            "issues": issues,
             "events": events,
             "initial_state": trace.get("initial"),
             "final_state": trace.get("final"),
@@ -171,12 +304,7 @@ def convert(source, experiment, decisions=None, revised=None, traces=None):
                 "model": trace.get("model"),
                 "prompt_hash": trace.get("prompt_hash"),
             },
-            "usage": {
-                "duration_ms": round(duration * 1000) if duration is not None else None,
-                "output_tokens": int(row["answer_tokens"])
-                if row.get("answer_tokens")
-                else None,
-            },
+            "usage": usage(row),
             "evaluation": evaluation,
             "previous_evaluation": previous if update else None,
             "source": {
@@ -198,7 +326,9 @@ def main():
     parser.add_argument("--experiment", required=True)
     parser.add_argument("--decisions", type=Path, help="decisions.csv")
     parser.add_argument("--revised", type=Path, help="episodes.csv")
-    parser.add_argument("--traces", type=Path, help="directory with <index>.json")
+    parser.add_argument(
+        "--traces", type=Path, help="directory with <index>.json (plain or five digits)"
+    )
     parser.add_argument("-o", type=Path, required=True)
     args = parser.parse_args()
     try:

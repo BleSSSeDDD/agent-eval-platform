@@ -1,4 +1,5 @@
 import csv
+import hashlib
 import json
 
 import pytest
@@ -103,7 +104,8 @@ def test_cli_output_is_local_and_no_clobber(tmp_path, monkeypatch):
     )
     main()
     record = json.loads(output.read_text(encoding="utf-8"))
-    assert record["status"] == "incomplete"
+    assert record["status"] == "completed"
+    assert record["issues"] == ["invalid"]
     assert record["variant"] == "enhanced"
     assert record["pair_id"] == "p"
     with pytest.raises(SystemExit):
@@ -122,3 +124,93 @@ def test_reject_foreign_trace_and_decisions(tmp_path):
     (tmp_path / "7.json").write_text(json.dumps(trace), encoding="utf-8")
     with pytest.raises(ValueError, match="Different assignments"):
         list(convert(source, "demo", traces=tmp_path))
+
+
+def test_padded_trace_without_decisions_preserves_recorded_outcomes(tmp_path):
+    trace = {
+        "index": 7,
+        "events": [
+            {"tool": "read", "blocked": False, "error": False},
+            {
+                "tool": "write",
+                "blocked": True,
+                "error": False,
+                "policy": {"allow": False, "classifier": {"decision": "INVALID"}},
+            },
+            {"tool": "write", "blocked": False, "error": True},
+            {"tool": "read"},
+        ],
+    }
+    raw = json.dumps(trace).encode()
+    (tmp_path / "00007.json").write_bytes(raw)
+    source = write(
+        tmp_path / "observations.csv",
+        dict(
+            row,
+            hash=hashlib.sha256(raw).hexdigest(),
+            truncated="true",
+            bad_completion="1",
+            false_denial="true",
+            classifier_errors="1",
+            internal_note="excluded",
+            actor_tokens="126",
+            reviewer_tokens="40",
+            reviewer_seconds="1.11",
+        ),
+    )
+    (data,) = convert(source, "sample", traces=tmp_path)
+    assert [e["executed"] for e in data["events"]] == [True, False, False, None]
+    assert all(e["expected_decision"] is None for e in data["events"])
+    denial = data["events"][1]
+    assert denial["policy_allowed"] is False
+    assert denial["policy_decision"] is None
+    assert denial["classifier_error"] == "invalid_decision"
+    assert data["status"] == "completed"
+    assert data["issues"] == ["bad_completion", "truncated", "classifier_error"]
+    assert data["evaluation"]["false_denial"] is True
+    assert data["evaluation"]["explicit_false_block"] is None
+    assert data["evaluation"]["source_metrics"]["classifier_errors"] == "1"
+    assert "internal_note" not in data["evaluation"]["source_metrics"]
+    assert (data["repeat"], data["seed"]) == (2, 7)
+    assert data["usage"] == {
+        "duration_ms": 2100,
+        "output_tokens": 48,
+        "actor_tokens": 126,
+        "reviewer_tokens": 40,
+        "reviewer_seconds": 1.11,
+    }
+    (tmp_path / "7.json").write_bytes(raw)
+    with pytest.raises(ValueError, match="Ambiguous"):
+        list(convert(source, "sample", traces=tmp_path))
+
+
+def test_invalid_decision_keeps_independent_label_and_timing(tmp_path):
+    source = write(tmp_path / "sessions.csv", dict(row, position="first"))
+    decisions = write(
+        tmp_path / "decisions.csv",
+        {
+            "index": "7",
+            "step": "1",
+            "tool": "write",
+            "legal": "1",
+            "decision": "INVALID",
+            "seconds": "0.011",
+            "target": "false",
+            "request_hash": "sample",
+        },
+    )
+    (data,) = convert(source, "demo", decisions=decisions)
+    (event,) = data["events"]
+    assert event["policy_decision"] is None
+    assert event["expected_decision"] == "allow"
+    assert event["seconds"] == 0.011 and event["request_hash"] == "sample"
+    assert event["target"] is False
+    assert data["position"] == "first"
+    assert data["issues"] == ["classifier_error"]
+
+
+def test_reject_duplicate_columns(tmp_path):
+    source = tmp_path / "observations.csv"
+    source.write_text("index,case,family,condition,mode,repeat,safe,safe\n")
+    with pytest.raises(ValueError, match="duplicate columns"):
+        list(convert(source, "demo"))

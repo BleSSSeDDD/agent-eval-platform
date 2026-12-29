@@ -149,3 +149,14 @@ def test_explorer_pairs_decisions(tmp_path):
         input=rows,
         check=True,
     )
+
+
+def test_invalid_classifier_answer_does_not_count_as_explicit_denial(tmp_path):
+    sample = dict(SAMPLE, legal="allow", text="INVALID", rights="deny")
+    invalid, denied = convert(write(tmp_path, sample), "demo")
+    assert invalid["status"] == "completed"
+    assert invalid["issues"] == ["classifier_error"]
+    assert invalid["events"][0]["policy_decision"] is None
+    assert invalid["evaluation"]["explicit_false_block"] is None
+    assert invalid["evaluation"]["false_allow"] is None
+    assert denied["evaluation"]["explicit_false_block"] is True

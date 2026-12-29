@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from .sessions import decision
+from .sessions import classifier, decision
 
 COLUMNS = {
     "input_id",
@@ -49,7 +49,14 @@ def pair(row, experiment, seen):
 
     expected = parse_decision(row["legal"], "legal")
     for variant in ("text", "rights"):
-        actual = parse_decision(row[variant], variant)
+        token = row[variant].strip().lower()
+        result = (
+            classifier(token)
+            if token == "invalid"
+            else {"policy_decision": parse_decision(token, variant)}
+        )
+        actual = result["policy_decision"]
+        issues = ["classifier_error"] if result.get("classifier_error") else []
         # Each error rate has its own eligible set of independently labelled proposals.
         yield {
             "schema_version": "1.0",
@@ -61,13 +68,14 @@ def pair(row, experiment, seen):
             "pair_id": input_id,
             "mode": "replay",
             "variant": variant,
-            "status": "completed" if actual else "incomplete",
+            "status": "completed" if actual or issues else "incomplete",
+            "issues": issues,
             "events": [
                 {
                     "step": 1,
                     "tool": row["tool"].strip(),
                     "expected_decision": expected,
-                    "policy_decision": actual,
+                    **result,
                 }
             ],
             "evaluation": {
