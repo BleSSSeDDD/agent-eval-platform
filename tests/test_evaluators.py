@@ -231,3 +231,20 @@ def test_metric_failure_excludes_comparison_and_never_leaks_errors(api):
     assert failed["errors"] == 1 and failed["scored"] == 0 and not failed["gate_passed"]
     assert failed["excluded"] == ["a"] and failed["regressions"] == []
     assert "PRIVATE" not in str(failed)
+
+
+def test_exact_keeps_field_names_and_normalizes_nested_text(api):
+    assert trial(api, EXACT, {"a": 1, "b": 2}, {"A": 1, "b": 2})["passed"] is False
+    assert trial(api, EXACT, {"a": 1, "b": 2}, {"a": 1, "B": 2})["passed"] is False
+    assert trial(api, EXACT, {"name": ["Alice"]}, {"name": ["ALICE"]})["passed"] is True
+
+
+def test_near_miss_preserves_threshold_precision(api):
+    config = {
+        "kind": "offline",
+        "rule": "keywords",
+        "keywords": ["a", "b", "c"],
+        "threshold": 0.666667,
+    }
+    row = trial(api, config, "abc", "ab")
+    assert not row["passed"] and str(2 / 3) in row["reason"]

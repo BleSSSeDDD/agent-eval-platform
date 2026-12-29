@@ -5,6 +5,7 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import cache, partial
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from typing import Literal
@@ -24,6 +25,7 @@ class Runner:
     version: str
     kind: Literal["demo", "http", "python"]
     _invoke: Callable[[Case], Awaitable[Prediction]] = field(repr=False)
+    config_hash: str | None = None
 
     async def apredict(self, case: Case) -> Prediction:
         start = perf_counter()
@@ -41,6 +43,10 @@ class Runner:
             # Exceptions can contain headers, inputs, and provider credentials.
             result = Prediction(id=case.id, error="Agent failed")
         result.latency_ms = (perf_counter() - start) * 1000
+        if result.spans and any(s.end_ms > result.latency_ms + 1 for s in result.spans):
+            return Prediction(
+                id=case.id, error="Invalid agent timing", latency_ms=result.latency_ms
+            )
         return result
 
     def predict(self, case: Case) -> Prediction:
@@ -51,7 +57,12 @@ class Runner:
         raise RuntimeError("use await runner.apredict() inside an event loop")
 
     def preflight(
-        self, dataset: Dataset, baseline: Report | None = None, judge=None, *, evaluator=None
+        self,
+        dataset: Dataset,
+        baseline: Report | None = None,
+        judge=None,
+        *,
+        evaluator=None,
     ) -> None:
         if self.kind == "demo" and dataset.id != "demo":
             raise ValueError("demo runners require the demo dataset")
@@ -91,7 +102,10 @@ async def _http(case: Case, *, endpoint: _Endpoint) -> Prediction:
     async with (
         asyncio.timeout(endpoint.timeout_s),
         httpx.AsyncClient(
-            timeout=endpoint.timeout_s, verify=_trust_store(), trust_env=False, follow_redirects=False
+            timeout=endpoint.timeout_s,
+            verify=_trust_store(),
+            trust_env=False,
+            follow_redirects=False,
         ) as client,
         client.stream(
             "POST",
@@ -155,7 +169,10 @@ def runners() -> dict[str, Runner]:
                 raise ValueError
             _trust_store()
             available[key] = Runner(
-                endpoint.version, "http", partial(_http, endpoint=endpoint)
+                endpoint.version,
+                "http",
+                partial(_http, endpoint=endpoint),
+                sha256(endpoint.model_dump_json().encode()).hexdigest(),
             )
     except (OSError, ValueError, httpx.InvalidURL):
         raise ValueError("Invalid EVAL_RUNNERS_FILE configuration") from None

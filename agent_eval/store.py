@@ -1,11 +1,12 @@
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import UTC
 from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from . import pages
+from . import job_store, pages
 from .core import calibrate, case_fingerprint
 from .models import Case, Dataset, DatasetInput, Report, Summary
 from .numbers import checked_json
@@ -40,11 +41,27 @@ def info(dataset: Dataset):
     return {"id": dataset.id, "name": dataset.name, "count": len(dataset.cases)}
 
 
+def _utc(stamp):
+    return (
+        stamp.astimezone(UTC).isoformat()
+        if stamp.tzinfo
+        else stamp.replace(tzinfo=UTC).isoformat()
+    )
+
+
+def _index_run(sql, run):
+    sql(
+        "INSERT INTO eval_run_index(run_id,dataset_id,created) VALUES (?,?,?) "
+        "ON CONFLICT(run_id) DO NOTHING",
+        (run.id, run.dataset_id, _utc(run.created_at)),
+    )
+
+
 class Store:
-    def __init__(self):
+    def __init__(self, *, sqlite_path=None):
         self.catalog = builtins()
-        self.dsn = os.getenv("DATABASE_URL")
-        self.path = os.getenv("EVAL_SQLITE", "agent-eval.sqlite3")
+        self.dsn = None if sqlite_path is not None else os.getenv("DATABASE_URL")
+        self.path = sqlite_path or os.getenv("EVAL_SQLITE", "agent-eval.sqlite3")
         with self.session() as execute:
             if not self.dsn:
                 execute("PRAGMA journal_mode=WAL")
@@ -63,6 +80,20 @@ class Store:
 
             pages.create_index_tables(execute)
             execute(
+                "CREATE TABLE IF NOT EXISTS eval_run_index "
+                "(run_id TEXT PRIMARY KEY REFERENCES eval_runs(id) ON DELETE CASCADE, "
+                "dataset_id TEXT NOT NULL, created TEXT NOT NULL)"
+            )
+            execute(
+                "CREATE INDEX IF NOT EXISTS eval_run_dataset "
+                "ON eval_run_index(dataset_id,created,run_id)"
+            )
+            for (summary,) in execute(
+                "SELECT summary FROM eval_runs r WHERE NOT EXISTS "
+                "(SELECT 1 FROM eval_run_index i WHERE i.run_id=r.id)"
+            ):
+                _index_run(execute, Summary.model_validate_json(summary))
+            execute(
                 "CREATE TABLE IF NOT EXISTS eval_catalog (id TEXT PRIMARY KEY, name TEXT NOT NULL, size INTEGER NOT NULL)"
             )
             missing = execute(
@@ -70,6 +101,7 @@ class Store:
             ).fetchall()
             for (body,) in missing:
                 self.index_dataset(execute, Dataset.model_validate_json(body))
+        job_store.create_tables(self)
 
     @staticmethod
     def index_dataset(execute, dataset):
@@ -138,7 +170,7 @@ class Store:
                 + (" ON CONFLICT(id) DO NOTHING" if if_absent else ""),
                 (
                     report.id,
-                    report.created_at.isoformat(),
+                    _utc(report.created_at),
                     summary,
                     report.model_dump_json(),
                 ),
@@ -159,6 +191,14 @@ class Store:
                 ):
                     raise ValueError("run ID conflicts with existing history")
                 return
+            if (
+                if_absent
+                and execute(
+                    "SELECT 1 FROM eval_jobs WHERE id=?", (report.id,)
+                ).fetchone()
+            ):
+                raise ValueError("run ID is reserved by a job")
+            _index_run(execute, report)
             pages.index_report(execute, report)
             if on_insert is not None:
                 on_insert(execute)
@@ -194,7 +234,11 @@ class Store:
             if baseline:
                 pages.read_header(sql, baseline)
         with self.session() as sql:
-            sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" if self.dsn else "BEGIN")
+            sql(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+                if self.dsn
+                else "BEGIN"
+            )
             return pages.page(sql, key, **options)
 
     def runs(self):

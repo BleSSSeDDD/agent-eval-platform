@@ -22,6 +22,7 @@ class JobInput(Model):
 class Spec(JobInput):
     version: Name
     runner_version: Name
+    runner_hash: str | None = None
     judge_model: str | None
     evaluator_name: Name | None = None
     evaluator_version: int | None = None
@@ -34,7 +35,7 @@ def now():
     return datetime.now(UTC).isoformat()
 
 
-def init(store):
+def create_tables(store):
     with store.session() as sql:
         sql(
             "CREATE TABLE IF NOT EXISTS eval_jobs ("
@@ -47,6 +48,10 @@ def init(store):
             "job_id TEXT NOT NULL, case_id TEXT NOT NULL, prediction TEXT, "
             "result TEXT, issue TEXT, PRIMARY KEY(job_id, case_id))"
         )
+
+
+def init(store):
+    with store.session() as sql:
         # The report ID is reserved at submission. A process may have exited after
         # committing the report but before acknowledging it or exporting traces.
         sql(

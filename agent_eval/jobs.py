@@ -43,6 +43,7 @@ def prepare(store, payload, previous=None, *, retry=False):
         **payload.model_dump(exclude={"version"}),
         version=payload.version or agent.version,
         runner_version=agent.version,
+        runner_hash=agent.config_hash,
         judge_model=evaluator.model if evaluator else judge.model if judge else None,
         evaluator_name=evaluator.name if evaluator else None,
         evaluator_version=evaluator.version if evaluator else None,
@@ -52,7 +53,7 @@ def prepare(store, payload, previous=None, *, retry=False):
     )
     if previous and any(
         previous[k] != getattr(spec, k)
-        for k in ("runner_version", "judge_model", "dataset_hash")
+        for k in ("runner_version", "runner_hash", "judge_model", "dataset_hash")
     ):
         raise HTTPException(
             409, "Dataset, runner version or judge changed. Start a new job."
@@ -291,6 +292,8 @@ def cancel(request: Request, key: Key):
 
 
 def _restart(request, key, *, retry):
+    from .experiments import original_data, record_retry
+
     store = _store(request)
     previous = db.get(store, key)
     if retry:
@@ -302,7 +305,13 @@ def _restart(request, key, *, retry):
         raise HTTPException(409, "Only stopped or interrupted jobs can be resumed")
     payload = JobInput(**{k: previous[k] for k in JobInput.model_fields})
     plan = prepare(store, payload, previous, retry=retry)
-    return request.app.state.jobs.enqueue(plan, resume=None if retry else previous)
+    plan.dataset = original_data(store, key) or plan.dataset
+    engine = request.app.state.jobs
+    if retry:
+        return engine.enqueue_many(
+            plan, 1, lambda sql, ids: record_retry(sql, key, ids)
+        )[0]
+    return engine.enqueue(plan, resume=previous)
 
 
 @router.post("/{key}/resume", status_code=202)

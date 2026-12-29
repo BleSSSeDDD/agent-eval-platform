@@ -74,8 +74,18 @@ class Offline(Model):
 
     def measure(self, case, prediction):
         if self.rule == "exact":
-            expected, actual = canonical(case.expected), canonical(prediction.output)
-            return float(self.normalize(expected) == self.normalize(actual))
+            # Object keys identify fields. Only string values can ignore case.
+            def normalized(value):
+                if isinstance(value, dict):
+                    return {key: normalized(item) for key, item in value.items()}
+                if isinstance(value, list):
+                    return [normalized(item) for item in value]
+                return self.normalize(value) if isinstance(value, str) else value
+
+            return float(
+                canonical(normalized(case.expected))
+                == canonical(normalized(prediction.output))
+            )
         actual = self.normalize(_text(prediction.output))
         if self.rule == "contains":
             expected = self.normalize(_text(case.expected))
@@ -151,7 +161,7 @@ class Evaluator:
         # A plugin may mutate its arguments. Keep evidence independent of it.
         raw = self.metric(case.model_copy(deep=True), prediction.model_copy(deep=True))
         score = _score.validate_python(raw, strict=True)
-        return score, f"Score {score:g} · minimum {self.threshold:g}"
+        return score, f"Score {score} · minimum {self.threshold}"
 
 
 def _bind(revision):
