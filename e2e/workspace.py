@@ -26,9 +26,15 @@ def workspace(monkeypatch, tmp_path):
 def login(page, name, token):
     page.get_by_label("Username").fill(name)
     page.get_by_label("Access token").fill(token)
-    page.get_by_role("button", name="Sign in").click()
-    if token != "not-a-token":
-        expect(page.get_by_label("Username")).to_have_count(0)
+    submit = page.get_by_role("button", name="Sign in")
+    if token == "not-a-token":
+        submit.click()
+        return
+    # reset() removes the sign-in form before the new document loads. A hash
+    # navigation during that gap can cancel the reload and leave an empty page.
+    with page.expect_event("domcontentloaded"):
+        submit.click()
+    expect(page.get_by_label("Username")).to_have_count(0)
 
 
 def test_create_project_member_sign_in_and_download(workspace):
@@ -38,10 +44,14 @@ def test_create_project_member_sign_in_and_download(workspace):
     expect(page.get_by_role("alert")).not_to_be_empty()
     login(page, "owner", users["owner"])
     page.get_by_label("Project name").fill("Team & QA")
-    page.get_by_role("button", name="Create project").click()
-    expect(page.locator(".project-item[aria-current=true]")).to_contain_text(
-        "Team & QA"
-    )
+    with (
+        page.expect_event("domcontentloaded"),
+        page.expect_response("**/api/workspace/projects") as created,
+    ):
+        page.get_by_role("button", name="Create project").click()
+    assert created.value.status == 201
+    active = page.locator(".project-item[aria-current=true]")
+    expect(active).to_contain_text("Team & QA")
     page.get_by_role("combobox", name="Account").select_option("reader")
     page.get_by_role("button", name="Add member").click()
     expect(page.get_by_label("reader role")).to_have_value("viewer")
