@@ -1,6 +1,8 @@
 # Agent Eval
 
-Run a LangGraph vacancy search agent offline, compare versions and inspect failed tool calls. The local FastAPI dashboard keeps runs and human labels in SQLite.
+Compare agent runs, inspect tool calls and label failures. The FastAPI dashboard stores runs in SQLite or PostgreSQL.
+
+[Interactive demo](https://blessseddd.github.io/agent-eval-platform/) · [Session explorer](https://blessseddd.github.io/agent-eval-platform/research.html) · [Import recorded sessions](docs/sessions.md) · [Architecture](docs/architecture.md)
 
 ```sh
 docker compose up --build

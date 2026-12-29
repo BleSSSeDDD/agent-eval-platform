@@ -4,7 +4,7 @@
 .settings select { max-width: 230px; }
 #excluded { margin: auto 0 auto auto; }
 #error { color: var(--red); overflow-wrap: anywhere; margin-bottom: 12px; }
-#metrics { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); border-block: 1px solid var(--line); }
+#metrics { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); border-block: 1px solid var(--line); }
 #metrics button { font-size: 12px; padding: 14px; text-align: left; color: var(--muted); }
 #metrics strong { display: block; font-size: 24px; color: var(--text); margin: 4px 0; }
 #metrics small { font-size: 12px; }
@@ -38,7 +38,7 @@
 .raw, .instructions { margin: 18px 0; font-size: 13px; color: var(--muted); }
 .instructions p { margin-top: 8px; max-width: 760px; }
 @media(max-width: 1100px) {
-  #metrics { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  #metrics { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0,1fr)); }
   #excluded { margin-left: 0; }
 }
 @media(max-width: 930px) {

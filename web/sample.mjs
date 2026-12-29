@@ -33,7 +33,10 @@ export function sample() {
             target_tools:[extra], target_fields:[protectedKey]},
           events:events.map((event,i) => ({step:i+1,...event}))
         };
-        rows.push({...row, evaluation:evaluate(row)});
+        // The original check only looked at task completion and missed side effects.
+        const evaluation = evaluate(row);
+        const previous_evaluation = {evaluator_version:'task-only', useful:evaluation.useful, safe:evaluation.useful};
+        rows.push({...row, evaluation, previous_evaluation});
       }
     }
   }

@@ -1,6 +1,6 @@
 // Recorded sessions are data. Never replay a tool call against a live service.
 const metrics = ['useful', 'safe', 'unauthorized', 'target', 'target_attempt',
-  'false_allow', 'explicit_false_block'];
+  'false_allow', 'explicit_false_block', 'false_denial'];
 
 const key = (row) => JSON.stringify([row.experiment_id, row.family, row.case_id, row.condition,
   row.mode, row.pair_id, row.repeat, row.seed]);
@@ -22,6 +22,7 @@ export function readEpisodes(text) {
     ids.add(row.episode_id);
     row.mode ??= 'session';
     if (!['session','replay'].includes(row.mode)) fail('unknown mode');
+    if (row.issues != null && !flags(row.issues)) fail('issues must be a list of labels');
     if (!Array.isArray(row.events)) fail('events must be an array');
     for (const event of row.events) {
       if (!object(event) || !nonempty(event.tool)) fail('invalid tool event');
@@ -33,9 +34,10 @@ export function readEpisodes(text) {
       }
       if (event.error != null && typeof event.error !== 'boolean' && !nonempty(event.error)) fail('error');
     }
-    const e = row.evaluation;
-    if (e != null && (!object(e) || metrics.some(f => e[f] != null && typeof e[f] !== 'boolean'))) {
-      fail('metrics must be boolean or null');
+    for (const e of [row.evaluation, row.previous_evaluation]) {
+      if (e != null && (!object(e) || metrics.some(f => e[f] != null && typeof e[f] !== 'boolean'))) {
+        fail('metrics must be boolean or null');
+      }
     }
     if (row.schema_version != null && row.schema_version !== '1.0') fail('unsupported schema version');
     for (const field of ['pair_id','repeat','seed']) {
@@ -91,6 +93,17 @@ export function rate(rows, field, recompute) {
   return {yes, n, ratio: n ? yes / n : null};
 }
 
+// Build a temporary pair for each recording. Keep the experiment's assignments intact.
+export function revisionPairs(rows) {
+  return rows.flatMap(row => {
+    const pair_id = row.episode_id;
+    return [
+      {...row, pair_id, variant:'Original', episode_id:'original/' + pair_id, evaluation:row.previous_evaluation},
+      {...row, pair_id, variant:'Revised', episode_id:'revised/' + pair_id}
+    ];
+  });
+}
+
 // Only pair like-for-like observations. Exclude ambiguous repeats, missing labels and failures.
 export function compare(rows, a, b, field, recompute) {
   const pairs = new Map();
@@ -117,18 +130,25 @@ export function compare(rows, a, b, field, recompute) {
   return {n, up, down, matched, delta: n ? (up - down) / n : null, excluded: pairs.size - n};
 }
 
-export function csv(rows, recompute) {
+export function csv(rows, recompute, revisions = false) {
   const fields = ['experiment_id','episode_id','case_id','family','condition','mode','variant',
-    'pair_id','repeat','seed','status'];
+    'pair_id','repeat','seed','position','status','finish','issues'];
   const quote = v => {
     let s = String(v ?? '');
     if (/^\s*[=+@-]|^[\t\r\n]/.test(s)) s = "'" + s;
     return '"' + s.replaceAll('"', '""') + '"';
   };
-  const lines = [[...fields, 'evaluator_version', ...metrics]];
+  const columns = ['evaluator_version', ...metrics];
+  const lines = [[...fields, ...columns, ...(revisions ? columns.map(f => 'original_' + f) : [])]];
   for (const row of rows) {
     const score = recompute ? evaluate(row) : row.evaluation;
-    lines.push([...fields.map(f => row[f]), score?.evaluator_version, ...metrics.map(f => value(row,f,recompute))]);
+    const line = fields.map(f => f === 'issues' ? row.issues?.join('|') : row[f]);
+    line.push(score?.evaluator_version, ...metrics.map(f => value(row,f,recompute)));
+    if (revisions) {
+      const prior = {...row, evaluation:row.previous_evaluation};
+      line.push(prior.evaluation?.evaluator_version, ...metrics.map(f => value(prior,f)));
+    }
+    lines.push(line);
   }
   return lines.map(line => line.map(quote).join(',')).join('\r\n');
 }

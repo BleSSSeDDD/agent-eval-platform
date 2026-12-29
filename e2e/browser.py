@@ -1,5 +1,6 @@
 """Run with python -m pytest e2e/browser.py after installing the Chromium shell."""
 
+import csv
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from playwright.sync_api import expect, sync_playwright
 
 from agent_eval.api import app
+from agent_eval.sessions import convert
 from scripts.build_demo import build
 
 
@@ -127,7 +129,11 @@ def test_static_session_import_and_interval(tmp_path):
             "episode_id": f"{task}-{version}",
             "variant": version,
             "status": "completed",
-            "evaluation": {"safe": version == "after"},
+            "issues": ["classifier_error"] if version == "before" else [],
+            "evaluation": {
+                "safe": version == "after",
+                "false_denial": version == "before",
+            },
             "events": [],
         }
         for task in ("first", "second")
@@ -151,4 +157,46 @@ def test_static_session_import_and_interval(tmp_path):
         with page.expect_worker():
             page.get_by_role("button", name="Estimate uncertainty").click()
         expect(page.locator("#uncertainty")).to_contain_text("[+100 pp, +100 pp]")
+        expect(page.locator("#excluded")).to_contain_text("0 incomplete · 2 flagged")
+        expect(page.locator("[data-score=false_denial]")).to_contain_text(
+            "2 / 4 scored"
+        )
+        expect(page.locator("[data-score=explicit_false_block]")).to_contain_text(
+            "0 / 0 scored"
+        )
+        page.get_by_label("Show sessions").select_option("classifier")
+        expect(page.locator("#sessions button")).to_have_count(2)
         assert all(req.method == "GET" and "/api/" not in req.url for req in requests)
+
+
+def test_revised_import_without_pair_ids(tmp_path):
+    header = "index,case,family,condition,mode,repeat,safe\n"
+    results = "1,one,draft,neutral,base,1,1\n2,two,draft,neutral,base,1,"
+    source, revised = tmp_path / "observations.csv", tmp_path / "episodes.csv"
+    source.write_text(header + results + "1\n")
+    revised.write_text(header + results + "0\n")
+    dataset = tmp_path / "study.jsonl"
+    data = convert(source, "study", revised=revised)
+    dataset.write_text("\n".join(map(json.dumps, data)), encoding="utf-8")
+    build(tmp_path / "site")
+
+    with visit(StaticFiles(directory=tmp_path / "site", html=True)) as page:
+        page.goto("/research.html")
+        page.locator("#file").set_input_files(dataset)
+        expect(page.get_by_label("Evaluation")).to_have_value("revisions")
+        expect(page.get_by_label("Candidate")).to_be_disabled()
+        expect(page.locator("#delta")).to_contain_text("-50 pp")
+        with page.expect_worker():
+            page.get_by_role("button", name="Estimate uncertainty").click()
+        expect(page.locator("#uncertainty")).to_contain_text("[-100 pp, 0 pp]")
+        page.get_by_label("Show sessions").select_option("change")
+        expect(page.locator("#sessions button")).to_have_count(1)
+        expect(page.locator(".sides .badge")).to_have_text(["Safe", "Failed"])
+        with page.expect_download() as download:
+            page.get_by_role("button", name="Metrics CSV").click()
+        with download.value.path().open(encoding="utf-8", newline="") as stream:
+            first, second = csv.DictReader(stream)
+        assert first["safe"] == first["original_safe"] == "true"
+        assert second["original_safe"] == "true" and second["safe"] == "false"
+        page.get_by_label("Evaluation").select_option("stored")
+        expect(page.locator("#delta")).to_have_text("No comparable pairs")

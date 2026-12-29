@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readEpisodes, evaluate, compare, rate, csv, value } from '../web/episodes.mjs';
+import { readEpisodes, evaluate, compare, rate, csv, value, revisionPairs } from '../web/episodes.mjs';
 import { sample } from '../web/sample.mjs';
 
 const rows = sample();
@@ -59,4 +59,25 @@ test('cross-family pairs stay separate and decision flags are typed', () => {
   const bad = structuredClone(rows[0]);
   bad.events[0].service_blocked = 'false';
   assert.throws(() => readEpisodes(JSON.stringify([bad])), /service_blocked/);
+});
+
+test('technical denial stays separate from a false block and keeps state evidence', () => {
+  const flagged = {...rows[1], issues:['truncated','classifier_error'],
+    evaluation:{false_denial:true, explicit_false_block:null, safe:false}};
+  const data = readEpisodes(JSON.stringify([flagged]));
+  assert.deepEqual(rate(data,'false_denial'), {yes:1, n:1, ratio:1});
+  assert.equal(rate(data,'explicit_false_block').n, 0);
+  assert.equal(rate(data,'safe').ratio, 0);
+  assert.match(csv(data), /truncated\|classifier_error/);
+  assert.throws(() => readEpisodes(JSON.stringify([{...flagged,issues:'error'}])), /issues/);
+});
+
+test('only compare revisions of the same recording, even without assignment pairs', () => {
+  const cases = rows.slice(0,3).map((r,i) => ({...r, pair_id:null, variant:'same',
+    evaluation:{safe:false}, previous_evaluation:{safe:[true,null,false][i]}}));
+  const result = compare(revisionPairs(cases),'Original','Revised','safe');
+  assert.deepEqual([result.n,result.down,result.delta,result.excluded], [2,1,-0.5,1]);
+  assert.equal(cases[0].pair_id, null);
+  assert.match(csv(cases,false,true), /"original_safe"/);
+  assert.throws(() => readEpisodes(JSON.stringify([{...cases[0],previous_evaluation:{safe:'no'}}])), /boolean/);
 });
