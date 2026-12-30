@@ -30,6 +30,10 @@ function projectLinks(id) {
 
 export const canEdit = role => !role || role === 'admin' || role === 'editor';
 
+export function projectScope() {
+  return JSON.stringify([account.user ?? null,current.id]);
+}
+
 export async function fetchApi(path, options = {}) {
   const headers = new Headers(options.headers);
   if (current) headers.set('X-Eval-Project', current.id);

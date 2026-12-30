@@ -1,4 +1,33 @@
 main.container { max-width:1100px; }
+.report-tabs { display:flex; gap:24px; border-bottom:1px solid var(--line); margin-bottom:16px; }
+.report-tabs button, #breakdown button, [data-history] {
+  background:none; border:none; font-weight:550; color:var(--accent); padding:6px 0;
+}
+.report-tabs button { padding:9px 0; color:var(--muted); border-bottom:2px solid transparent; }
+.report-tabs button[aria-pressed=true] { border-color:var(--accent); color:var(--text); }
+.report-tabs button:hover { color:var(--accent); }
+#breakdown button, [data-history] { text-decoration:underline; text-underline-offset:3px; }
+#breakdown button { min-width:32px; text-align:left; margin:-5px 0; }
+#breakdown :is(th,td), #saved :is(th,td) { white-space:normal; overflow-wrap:anywhere; }
+#breakdown tbody th { color:var(--text); font-size:13px; font-weight:500; background:white; }
+#breakdown small, #history-view small { display:block; font-size:12px; color:var(--muted); }
+#error-source, #clear-group { overflow-wrap:anywhere; }
+.footnote, .saved-info { font-size:13px; padding:12px 18px; max-width:80ch; overflow-wrap:anywhere; }
+#history-view .footnote { padding-inline:0; }
+#history-view :is(.series, #past) { margin-top:12px; background:white; border-block:1px solid var(--line); }
+#history-view h3 { margin:0; padding:15px 18px; font-size:13px; color:var(--text); }
+#history-view .summary { border-bottom:none; }
+#past .comparison small { font-weight:400; }
+[data-history="delete"] { color:var(--red); }
+#save-history, #project-judges { display:flex; align-items:end; gap:10px; }
+#save-history label, #project-judges label { flex:1; min-width:0; display:grid; gap:4px; font-size:13px; font-weight:550; }
+#save-name, #project-run { min-width:0; font-weight:400; }
+#store, #link-run { flex:none; }
+#clear-group { color:var(--accent); background:var(--tint); }
+#download, #sample, .summary .btn {
+  color:var(--accent); border-color:transparent; padding-inline:4px; background:none;
+}
+#download:hover, #sample:hover, .summary .btn:hover { text-decoration:underline; }
 [hidden] { display:none !important; }
 #subtitle { overflow-wrap:anywhere; }
 #selection, #pair { margin-bottom:16px; }
@@ -12,6 +41,10 @@ main.container { max-width:1100px; }
 .heading { padding:16px 20px; }
 #coverage, .notes, .setup { color:var(--muted); font-size:13px; }
 #agreement table { table-layout:fixed; }
+#agreement table.comparison .muted, .comparison small { font-weight:400; }
+.comparison small { display:block; color:var(--muted); }
+#agreement .comparison tbody th { background:white; color:var(--text); }
+#agreement .comparison td strong { margin-left:0; }
 #agreement tbody th { background:transparent; color:var(--text); font-size:14px; }
 #agreement td, #agreement th, #rows td, #rows th { padding:10px 20px; white-space:normal; overflow-wrap:anywhere; }
 #agreement table button {
@@ -28,7 +61,7 @@ main.container { max-width:1100px; }
 .summary { padding:14px 20px 10px; display:grid; gap:8px; border-top:1px solid var(--line); font-size:13px; }
 .votes { display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; padding:0 20px 16px; }
 .votes span { color:var(--muted); font-size:13px; }
-.summary .btn { padding:4px 10px; min-height:32px; }
+.summary .btn { padding:4px; min-height:32px; }
 .caution, #rows .disputed { color:#884607; }
 .notes { padding:0 20px 14px; }
 .setup { margin-top:18px; }
@@ -48,6 +81,19 @@ dialog .error:empty, #judges:empty { display:none; }
 dialog label.tools { display:flex; flex-wrap:nowrap; font-weight:400; }
 dialog label.tools input { flex:none; }
 @media(max-width:720px) {
+  .report-tabs { gap:16px; font-size:13px; }
+  #saved table, #breakdown table { table-layout:fixed; }
+  #saved table :is(td,th), #breakdown :is(td,th) { padding:9px 4px; font-size:12px; }
+  #saved th:first-child { width:38%; }
+  #breakdown th:first-child { width:31%; }
+  #breakdown th:last-child { width:19%; }
+  #saved button { text-align:left; overflow-wrap:anywhere; }
+  #breakdown small, #history-view small { font-size:11px; }
+  #past table :is(td,th) { padding:8px 4px; font-size:12px; white-space:normal; }
+  #save-history { display:grid; grid-template-columns:minmax(0,1fr); }
+  #history-view .footnote { padding:8px 0; }
+  .title-row .tools { gap:6px; }
+  #clear-group { width:100%; }
   #agreement table { table-layout:auto; }
   #agreement td, #agreement th, #rows td, #rows th { padding:10px; }
   #agreement td strong { display:block; margin:0; }
@@ -65,6 +111,8 @@ dialog label.tools input { flex:none; }
   #rows td:first-child { min-width:52px; }
 }
 @media(max-width:390px) {
+  .title-row .btn { font-size:12px; padding-inline:6px; }
+  .report-tabs { gap:14px; }
   #agreement th, #rows th { overflow-wrap:normal; }
   #agreement td, #agreement th, #rows td, #rows th { padding:9px 4px; }
   #agreement table:not(.comparison) th:last-child { min-width:65px; }

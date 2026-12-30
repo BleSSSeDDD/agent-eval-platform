@@ -20,7 +20,7 @@ def module_url(name):
 
 def build(path):
     html = (WEB / "validation.html").read_text(encoding="utf-8")
-    html = html.replace(
+    html = html.replace("connect-src 'self'", "connect-src 'none'").replace(
         "default-src 'self'",
         "default-src 'none'; script-src data:; style-src 'unsafe-inline'",
     )

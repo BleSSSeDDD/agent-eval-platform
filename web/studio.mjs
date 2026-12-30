@@ -3,13 +3,14 @@ import {canEdit, connect, fetchApi} from './access.mjs';
 
 const demo = document.documentElement.hasAttribute('data-demo');
 const sections = demo ? [
-  ['Explore', [['analytics','Analytics'],['traces','Traces']]]
+  ['Explore', [['analytics','Analytics'],['traces','Traces'],['assignments','Review assignments']]]
 ] : [
   ['Build', [['jobs','Runs & jobs'],['evaluators','Evaluators'],['experiments','Experiments']]],
   ['Inspect', [['analytics','Analytics'],['traces','Traces'],['review','Review queue']]],
   ['Manage', [['ci','Quality gates'],['workspace','Workspace']]]
 ];
 const pages = new Map(sections.flatMap(([,items]) => items));
+if (!demo) pages.set('assignments', 'Review assignments');
 const nav = document.getElementById('sections');
 const main = document.getElementById('workspace');
 const status = document.getElementById('notice');
@@ -55,9 +56,10 @@ async function route() {
   const [id, raw] = (location.hash.slice(1) || (demo ? 'analytics' : 'jobs')).split('?');
   const params = new URLSearchParams(raw);
   const title = pages.get(id);
+  const section = id === 'assignments' && !demo ? 'review' : id;
   document.title = (title || 'Unknown page') + ' · Agent Eval';
   nav.innerHTML = html`${sections.map(([group,items]) => html`<section><h2>${group}</h2>
-    ${items.map(([page,text]) => html`<a href="#${page}" aria-current="${page === id ? 'page' : 'false'}">${text}</a>`)}
+    ${items.map(([page,text]) => html`<a href="#${page}" aria-current="${page === section ? 'page' : 'false'}">${text}</a>`)}
     </section>`)}`;
   if (matchMedia('(max-width:980px)').matches) {
     nav.querySelector('[aria-current=page]')?.scrollIntoView({block:'nearest',inline:'nearest'});

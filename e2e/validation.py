@@ -220,7 +220,7 @@ def test_compare_judges_offline_with_one_pair_of_reviews(tmp_path, monkeypatch):
         expect(page.locator("#judges li")).to_have_count(2)
         page.locator("#confirm-criterion").check()
         page.locator("#show-comparison").click()
-        expect(page.locator("#coverage")).to_contain_text("3 / 3 scored by both")
+        expect(page.locator("#coverage")).to_contain_text("3 / 3 paired with human labels")
         expect(page.locator("#rows tbody tr")).to_have_count(2)
         page.locator('[data-result="fixed"]').click()
         expect(page.locator("#rows tbody")).to_contain_text("private-2")

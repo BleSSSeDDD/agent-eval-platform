@@ -7,27 +7,41 @@ const difference = (a,b,unit = '') => {
 };
 
 export function comparisonTable(result) {
-  const {base:a,candidate:b,counts:c} = result;
+  const {base:a,candidate:b,counts:c,deltas} = result;
   const rate = value => html`<td><strong>${percent(value.rate)}</strong>
-    <small>${value.correct} / ${value.n}</small></td>`;
-  const rateRow = (title,key) => html`<tr><th scope="row">${title}</th>
-    ${rate(a[key])}${rate(b[key])}<td>${difference(a[key].rate,b[key].rate,' pp')}</td></tr>`;
+    <small>${value.correct ?? value.scored} / ${value.n ?? value.total}</small></td>`;
+  const points = value => difference(0,value,' pp');
+  const bound = value => difference(0,value*100);
+  const rateRow = (title,key) => {
+    const {interval,delta,reason} = deltas[key];
+    return html`<tr><th scope="row">${title}</th>
+      ${rate(a[key])}${rate(b[key])}<td>${points(delta)}
+        <small>${interval ? '95% CI ' + interval.map(bound).join(' to ') : 'No CI · ' + reason}</small>
+      </td></tr>`;
+  };
+  const small = Object.entries(deltas).filter(([,d]) => d.smallSample)
+    .map(([key,d]) => key.toUpperCase() + ' (' + d.groups + (d.groups === 1 ? ' group)' : ' groups)'));
+  const uncertain = Object.values(deltas).some(({interval:i}) => i && i[0] <= 0 && i[1] >= 0);
   const countRow = (title,key) => html`<tr><th scope="row">${title}</th>
     <td>${a[key]}</td><td>${b[key]}</td><td>${difference(a[key],b[key])}</td></tr>`;
   return html`<div class="scroll"><table class="comparison" aria-label="Judge versions on shared labels">
     <thead><tr><th>Metric</th><th>Baseline</th><th>Candidate</th><th>Change</th></tr></thead>
-    <tbody>${rateRow('TPR','tpr')}${rateRow('TNR','tnr')}
+    <tbody><tr><th scope="row">Coverage</th>${rate(a.coverage)}${rate(b.coverage)}
+      <td>${difference(a.coverage.rate,b.coverage.rate,' pp')}</td></tr>
+      ${rateRow('TPR','tpr')}${rateRow('TNR','tnr')}
       ${countRow('False positives','fp')}${countRow('False negatives','fn')}</tbody>
   </table></div>
   <div class="summary">
-    <div class="tools">
+    ${result.rows ? html`<div class="tools">
       <button class="btn" data-result="fixed">Fixed · ${c.fixed}</button>
       <button class="btn" data-result="regressed">Regressed · ${c.regressed}</button>
       ${c.unresolved ? html`<button class="btn" data-result="unresolved">Unresolved · ${c.unresolved}</button>` : ''}
       ${a.missing || b.missing ? html`<button class="btn" data-result="unscored">No verdict · ${result.rows.filter(r => r.left === null || r.right === null).length}</button>` : ''}
-    </div>
-    <p>Only definite labels scored by both versions count. Rate changes are in percentage points.</p>
+    </div>` : html`<p>Fixed · ${c.fixed} &nbsp; Regressed · ${c.regressed} &nbsp; Unresolved · ${c.unresolved}</p>`}
+    ${result.coverageDropped ? html`<p class="caution"><strong>Coverage dropped.</strong> The candidate skipped more labelled cases. Paired rates may hide errors.</p>` : ''}
     ${a.missing || b.missing ? html`<p>Missing verdicts on all cases · Baseline ${a.missing} · Candidate ${b.missing}</p>` : ''}
+    ${small.length ? html`<p class="caution">Small sample · ${small.join(', ')}. Treat changes as exploratory.</p>` : ''}
+    ${uncertain ? html`<p>A 95% interval that includes zero leaves the direction of change uncertain.</p>` : ''}
     ${!a.tpr.n || !a.tnr.n ? html`<p class="caution">Both human classes are needed to measure acceptance and rejection.</p>` : ''}
     ${result.sample === 'selected' ? html`<p class="caution">Selected cases are for error analysis only.</p>` : ''}
   </div>`;

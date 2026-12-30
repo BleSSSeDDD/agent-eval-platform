@@ -4,7 +4,7 @@
 #sections h2 { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.09em; padding:4px 12px; }
 #sections a { color:#41506a; padding:9px 12px; border-radius:7px; font-size:14px; font-weight:550; border:1px solid transparent; }
 #sections a:hover { background:white; text-decoration:none; border-color:var(--line); }
-#sections a[aria-current=page] { color:#4338ca; background:#e8eaff; }
+#sections a[aria-current=page] { color:var(--accent-strong); background:var(--tint); border-color:var(--line); }
 #workspace { min-width:0; margin-bottom:44px; }
 #workspace[aria-busy=true]:empty, #workspace[aria-busy=true] .view:empty { margin-top:32px; border-top:3px solid var(--accent); }
 .view, .view > *, .grid > *, .stack > *, .padded > * { min-width:0; }

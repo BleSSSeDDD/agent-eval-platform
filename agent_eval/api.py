@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import (
     analytics,
+    assignments,
     evaluators,
     experiments,
     jobs,
@@ -271,6 +272,7 @@ app.include_router(workspace.router)
 app.include_router(jobs.router)
 app.include_router(quality.router)
 app.include_router(review.router)
+app.include_router(assignments.router)
 app.include_router(traces.router)
 app.include_router(analytics.router)
 app.include_router(experiments.router)

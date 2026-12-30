@@ -146,12 +146,59 @@ function lastAlias() {
   catch { return ''; }
 }
 
+export function guardReview(signal, blind, dirty, leave) {
+  const discard = () => !dirty() || confirm('Discard your unsaved vote or comment?');
+  function canLeave(hash, sameTab) {
+    if (blind() && /^#(?:runs|traces|analytics|ci|jobs|experiments)(?:[/?]|$)/.test(hash)) {
+      return confirm('Leave blind review? Run results can reveal the judge’s verdict and reasoning.' +
+        (sameTab && dirty() ? ' Your unsaved vote or comment will be discarded.' : ''));
+    }
+    return !sameTab || discard();
+  }
+  function guardLink(event) {
+    const link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || link.download) return;
+    if (event.type === 'auxclick' && event.button !== 1) return;
+    const sameTab = event.type === 'click' && !event.metaKey && !event.ctrlKey &&
+      !event.shiftKey && !event.altKey && !link.target;
+    if (sameTab && window.navigation && link.pathname === location.pathname && link.hash) return;
+    const target = link.hash || (link.pathname === location.pathname ? '#jobs' : '');
+    if (!canLeave(target, sameTab)) event.preventDefault();
+    else if (sameTab) leave();
+  }
+  for (const type of ['click','auxclick','contextmenu']) {
+    document.addEventListener(type, guardLink, {capture:true, signal});
+  }
+  // Guard same-document navigation before Studio mounts the trace, including back/forward.
+  if (window.navigation) {
+    window.navigation.addEventListener('navigate', event => {
+      if (event.cancelable && event.hashChange && !canLeave(new URL(event.destination.url).hash || '#jobs', true)) {
+        event.preventDefault();
+      }
+    }, {signal});
+  } else {
+    window.addEventListener('hashchange', event => {
+      if (discard()) return;
+      event.stopImmediatePropagation();
+      history.replaceState(history.state, '', event.oldURL);
+    }, {capture:true, signal});
+  }
+  window.addEventListener('beforeunload', event => {
+    if (!dirty() || document.documentElement.hasAttribute('data-session-ended')) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }, {signal});
+  return discard;
+}
+
 export async function mount(root, {api, params, go, signal, notify, config}) {
   const runs = await api('runs');
   if (signal.aborted) return;
   const run = params.has('run') ? runs.find(r => r.id === params.get('run')) : runs[0];
+  const assignments = config.role === 'viewer' ? '' : html`<a class="btn"
+    href="#assignments${run && canEdit(config.role) ? '?run=' + encodeURIComponent(run.id) : ''}">Assignments</a>`;
   if (!run) {
-    root.innerHTML = html`<div class="title-row"><h1>Review queue</h1></div>
+    root.innerHTML = html`<div class="title-row"><h1>Review queue</h1>${assignments}</div>
       <section class="panel empty"><h2>${runs.length ? 'Run unavailable' : 'No runs yet'}</h2>
         <p>${runs.length ? 'Choose another run to review.' : 'Run an evaluation to start reviewing predictions.'}</p>
         <a class="btn primary" href="${runs.length ? '#review' : '#jobs'}">${runs.length ? 'Choose a run' : 'Open runs & jobs'}</a>
@@ -198,7 +245,7 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
       catch { /* Alias selection also works without storage. */ }
     }
     root.innerHTML = html`<div class="title-row"><h1>Review queue</h1>
-      <div class="tools"><button class="btn" data-refresh>Refresh</button>
+      <div class="tools">${assignments}<button class="btn" data-refresh>Refresh</button>
         <a href="./#runs/${run.id}${focus ? '?case=' + focus : ''}">Open report ↗</a></div>
       </div>
       <div class="stack">
@@ -246,47 +293,7 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
     }
   }
 
-  const discard = () => !dirty || confirm('Discard your unsaved vote or comment?');
-  function canLeave(hash, sameTab) {
-    if ((state?.blind ?? blind) && /^#(?:runs|traces|analytics|ci|jobs|experiments)(?:[/?]|$)/.test(hash)) {
-      return confirm('Leave blind review? Run results can reveal the judge’s verdict and reasoning.' +
-        (sameTab && dirty ? ' Your unsaved vote or comment will be discarded.' : ''));
-    }
-    return !sameTab || discard();
-  }
-  function guardLink(event) {
-    const link = event.target.closest('a[href]');
-    if (!link || event.defaultPrevented || link.download) return;
-    if (event.type === 'auxclick' && event.button !== 1) return;
-    const sameTab = event.type === 'click' && !event.metaKey && !event.ctrlKey &&
-      !event.shiftKey && !event.altKey && !link.target;
-    if (sameTab && window.navigation && link.pathname === location.pathname && link.hash) return;
-    const target = link.hash || (link.pathname === location.pathname ? '#jobs' : '');
-    if (!canLeave(target, sameTab)) event.preventDefault();
-    else if (sameTab) dirty = false;
-  }
-  for (const type of ['click','auxclick','contextmenu']) {
-    document.addEventListener(type, guardLink, {capture:true, signal});
-  }
-  // Guard same-document navigation before Studio mounts the trace, including back/forward.
-  if (window.navigation) {
-    window.navigation.addEventListener('navigate', event => {
-      if (event.cancelable && event.hashChange && !canLeave(new URL(event.destination.url).hash || '#jobs', true)) {
-        event.preventDefault();
-      }
-    }, {signal});
-  } else {
-    window.addEventListener('hashchange', event => {
-      if (discard()) return;
-      event.stopImmediatePropagation();
-      history.replaceState(history.state, '', event.oldURL);
-    }, {capture:true, signal});
-  }
-  window.addEventListener('beforeunload', event => {
-    if (!dirty || document.documentElement.hasAttribute('data-session-ended')) return;
-    event.preventDefault();
-    event.returnValue = true;
-  }, {signal});
+  const discard = guardReview(signal, () => state?.blind ?? blind, () => dirty, () => { dirty = false; });
 
   async function change(changes, write, error = $('.review-error')) {
     if (busy || (!write && !discard())) return;

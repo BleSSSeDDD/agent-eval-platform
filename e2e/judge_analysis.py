@@ -1,0 +1,143 @@
+"""Verify the assignment, comparison, drill-down and persistence boundaries."""
+
+import json
+
+from fastapi.staticfiles import StaticFiles
+from playwright.sync_api import expect
+
+from agent_eval.api import app
+from e2e.browser import visit
+from scripts.build_demo import build
+
+
+def test_example_dispute_and_saved_comparison(tmp_path):
+    site = tmp_path / "demo"
+    build(site)
+    with visit(StaticFiles(directory=site, html=True)) as page:
+        page.set_default_timeout(6000)
+        requests = []
+        page.on(
+            "request", lambda r: requests.append(r.url) if "/api/" in r.url else None
+        )
+        page.set_viewport_size({"width": 320, "height": 760})
+        page.goto("/studio.html#assignments")
+        page.get_by_role("link", name="Open disputes for Lee").click()
+        page.get_by_role("radio", name="Incorrect", exact=True).check()
+        page.get_by_role("button", name="Save vote").click()
+        page.get_by_role("link", name="Back to assignments").click()
+        expect(page.locator("body")).to_contain_text("1 of 1 disputes resolved")
+        page.get_by_role("link", name="Compare with judge").click()
+        expect(page.locator("#agreement")).to_contain_text(
+            "Resolved by a third reviewer · 1"
+        )
+        page.locator("#versions").click()
+        expect(page.locator("#coverage")).to_contain_text("2 / 3 paired")
+        expect(page.locator("#agreement")).to_contain_text("Fixed · 1")
+        page.locator('[data-view="errors"]').click()
+        expect(page.locator("#breakdown")).to_contain_text("Lookup")
+        assert page.locator("#breakdown .scroll").evaluate(
+            "el => el.scrollWidth <= el.clientWidth"
+        )
+        page.locator('#breakdown [data-type="fp"]').click()
+        expect(page.locator("#rows tbody tr")).to_have_count(1)
+        expect(page.locator("#rows tbody")).to_contain_text("B002")
+        page.locator("#clear-group").click()
+        expect(page.locator("#filter")).to_be_focused()
+        expect(page.locator("#rows tbody tr")).to_have_count(3)
+
+        page.locator('[data-view="history"]').click()
+        page.locator("#save-name").fill("Exercise <img src=x>")
+        page.locator("#store").click()
+        expect(page.locator("#saved table")).to_have_count(1)
+        page.locator("#store").click()
+        expect(page.locator("#history-message")).to_contain_text("already saved")
+        page.reload()
+        page.locator('[data-view="history"]').click()
+        expect(page.locator("#saved tbody")).to_contain_text("Exercise <img src=x>")
+        expect(page.locator("#saved img")).to_have_count(0)
+        assert page.locator("#saved .scroll").evaluate(
+            "el => el.scrollWidth <= el.clientWidth"
+        )
+        page.locator('[data-history="view"]').click()
+        expect(page.locator("#past")).to_contain_text("Fixed · 1")
+        expect(page.locator("#past")).to_contain_text("demo-2")
+        page.once("dialog", lambda d: d.accept())
+        page.locator('[data-history="delete"]').click()
+        expect(page.locator("#saved")).to_contain_text("No comparisons saved")
+        page.locator(".setup summary").click()
+        page.locator(".setup a").click()
+        expect(page.get_by_role("heading", name="Review assignments")).to_be_visible()
+        assert not requests
+
+
+def test_link_another_project_run_with_no_file_upload(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVAL_SQLITE", str(tmp_path / "votes.db"))
+    with visit(app) as page:
+        page.set_default_timeout(6000)
+        request = page.request
+        cases = [
+            {"id": "secret-1", "input": "A", "expected": "12", "category": "Totals"},
+            {"id": "secret-2", "input": "B", "expected": "34", "category": "Lookup"},
+        ]
+        dataset = request.post(
+            "/api/datasets", data={"name": "Trial", "cases": cases}
+        ).json()
+
+        def run(rule):
+            evaluator = request.post(
+                "/api/evaluators",
+                data={"name": rule, "config": {"kind": "offline", "rule": rule}},
+            ).json()
+            response = request.post(
+                "/api/runs",
+                data={
+                    "version": rule,
+                    "dataset_id": dataset["id"],
+                    "evaluator_id": evaluator["id"],
+                    "predictions": [
+                        {"id": c["id"], "output": c["expected"] + " items"}
+                        for c in cases
+                    ],
+                },
+            )
+            assert response.ok
+            return response.json()["id"]
+
+        first, second = run("exact"), run("contains")
+        key = request.post(
+            "/api/assignments",
+            data={"run_id": first, "reviewers": ["A", "B"], "arbiter": "C"},
+        ).json()["id"]
+        path = "/api/assignments/" + key
+        for person in "AB":
+            queue = request.get(path + "/queue?reviewer=" + person).json()
+            for card in queue["cards"]:
+                vote = "yes" if json.loads(card["input"]) == "A" else "no"
+                assert request.put(
+                    path + "/votes/" + card["key"],
+                    data={"reviewer": person, "vote": vote},
+                ).ok
+        page.goto("/validation.html#assignment=" + key)
+        expect(page.locator("#coverage")).to_contain_text("2 / 2 paired")
+        page.locator("#versions").click()
+        page.locator("#project-run").select_option(second)
+        page.locator("#link-run").click()
+        expect(page.locator("#judges li")).to_have_count(2)
+        expect(page.locator("#link-run")).to_be_disabled()
+        page.locator("#confirm-criterion").check()
+        page.locator("#show-comparison").click()
+        expect(page.locator("#agreement")).to_contain_text("Regressed · 1")
+        expect(page.locator("#agreement")).to_contain_text("Fixed · 1")
+        page.locator('[data-view="errors"]').click()
+        expect(page.locator("#breakdown tbody tr")).to_have_count(4)
+        page.locator('#breakdown [data-type="fp"]').click()
+        expect(page.locator("#rows tbody")).to_contain_text("secret-2")
+        with page.expect_download() as save:
+            page.locator("#download").click()
+        saved = save.value.path().read_bytes()
+        assert b"secret-" not in saved
+        report = json.loads(saved)
+        assert report["comparison"]["candidate"]["info"]["run"] == second
+        assert report["comparison"]["base"]["coverage"]["rate"] == 1
+        assert report["comparison"]["deltas"]["tpr"]["delta"] == 1
+        assert len(report["errorAnalysis"]["groups"]) == 4

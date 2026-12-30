@@ -246,6 +246,13 @@ def test_access_matrix_covers_every_api_method(team, role):
                 allowed = role == "admin"
             elif path == PROJECTS:
                 allowed = False
+            elif path.startswith("/api/assignments"):
+                if method == "get" and path == "/api/assignments":
+                    allowed = role != "viewer"
+                elif path.endswith("/queue") or method == "put":
+                    allowed = role == "reviewer"
+                else:
+                    allowed = role in {"admin", "editor"}
             elif method == "get" or path == "/api/quality/check":
                 allowed = True
             elif method == "put" and path.startswith("/api/review/"):

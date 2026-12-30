@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="theme-color" content="#f6f7fa">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Judge validation · Agent Eval</title>
   <link rel="icon" href="./mark.svg">
   <link rel="stylesheet" href="./style.css">
@@ -22,7 +22,7 @@
         <a href="./research.html" class="active">Sessions</a>
         <a href="./studio.html">Studio</a>
       </nav>
-      <div class="tools"><span class="status">Browser only</span></div>
+      <div class="tools" id="environment"><span class="status">Browser only</span></div>
     </div>
   </header>
   <main class="container" tabindex="-1">
@@ -35,13 +35,29 @@
         <button class="btn primary" id="upload">Import reviews</button>
       </div>
     </div>
+    <div class="report-tabs" role="group" aria-label="Judge analysis">
+      <button data-view="scores" aria-pressed="true">Results</button>
+      <button data-view="errors" aria-pressed="false">Error analysis</button>
+      <button data-view="history" aria-pressed="false">History</button>
+    </div>
+    <section id="history-view" hidden>
+      <form id="save-history">
+        <label>Comparison name<input id="save-name" maxlength="160" autocomplete="off"></label>
+        <button class="btn primary" id="store">Save comparison</button>
+      </form>
+      <p class="muted footnote">Saves comparison details and statistics in this browser, without individual votes or answers.</p>
+      <p role="status" id="history-message"></p>
+      <div id="saved"></div>
+      <div id="past" hidden></div>
+    </section>
+    <div id="analysis-view">
     <div id="selection" class="tools"></div>
     <div id="pair" class="tools" hidden>
       <label>Baseline<select id="baseline"></select></label>
       <label>Candidate<select id="candidate"></select></label>
       <button class="btn" id="add-judge">Add version</button>
     </div>
-    <section class="panel" aria-labelledby="outcome">
+    <section class="panel" id="scores-view" aria-labelledby="outcome">
       <div class="row heading"><h2 id="outcome">Judge decisions</h2><p id="coverage"></p></div>
       <div id="agreement"></div>
       <details class="notes">
@@ -50,13 +66,19 @@
         <p>Single observations use 95% Wilson intervals. Repeated inputs or tasks use a bootstrap over groups. A single group or identical resamples cannot establish an interval.</p>
         <p>With two reviewers, only resolved decisions count. Cohen’s κ compares definite votes before exclusions. Separate files cannot prove independent authorship. Keep the final test set out of prompt tuning.</p>
         <p>For task completion, each reviewer must confirm both facts and delivery to vote Yes. Either No gives a No. A third reviewer can settle conflicting overall votes.</p>
-        <p>Version comparisons use the same human labels and only cases both judges scored. A missing verdict counts separately, even on an unresolved case.</p>
+        <p>Coverage uses definite human labels. Rates use only shared verdicts. Changes are percentage points (pp). Missing verdicts include unresolved cases.</p>
+        <p>Change intervals use 10,000 paired bootstrap draws over input groups. Below 20 groups per class, treat the estimate as exploratory. A dash means there is no estimate.</p>
       </details>
+    </section>
+    <section id="errors-view" class="panel" hidden>
+      <div class="row heading"><h2 id="error-heading">Errors by task</h2><p id="error-source" class="muted"></p></div>
+      <div id="breakdown"></div>
     </section>
     <section class="panel" aria-labelledby="title-cases">
       <div class="row heading">
         <h2 id="title-cases" tabindex="-1">Cases</h2>
         <div class="tools">
+          <button class="btn" id="clear-group" hidden></button>
           <input type="search" aria-label="Find card" placeholder="Find card" id="find">
           <select aria-label="Filter decisions" id="filter"></select>
         </div>
@@ -67,9 +89,10 @@
         <button class="btn" id="next">Next</button>
       </div>
     </section>
+    </div>
     <details class="setup">
       <summary>Collect independent reviews</summary>
-      <p>For a judged run, open <a href="./studio.html#review">Review queue</a> and download one review kit. Inspect the content for sensitive data. Share only review.html with each reviewer and keep organizer.json private.</p>
+      <p>In Studio, assign two reviewers and an arbiter. For offline work, download one kit from <a href="./studio.html#review">Review queue</a>. Share only review.html after checking it for sensitive data.</p>
       <p>Ask reviewers to work separately, without reading the report. Import their saved answers here. Files stay in this tab until you reload it.</p>
       <p>To compare judges, score the same answers again. Export a kit with the same guidance, then use <b>Compare versions</b> to add just the new organizer.json.</p>
       <p>For NIR v13, the original multi-question form fits the full audit. Generate a separate form for each split with <code>python -m agent_eval.nir_review --truth-review</code>.</p>
@@ -96,6 +119,10 @@
       <div class="row"><h2 id="judge-title">Compare versions</h2><button class="btn" type="button" id="cancel-judges">Cancel</button></div>
       <p>Choose organizer.json from another run on the same recorded answers. Each version uses the original reviewers’ votes.</p>
       <ul id="judges"></ul>
+      <div id="project-judges" hidden>
+        <label>Project run<select id="project-run"></select></label>
+        <button type="button" class="btn" id="link-run">Add run</button>
+      </div>
       <label>Additional organizer keys<input type="file" id="more-keys" accept=".json" multiple></label>
       <label class="tools"><input type="checkbox" id="confirm-criterion" required>I confirm the same review criteria apply.</label>
       <p class="error" role="alert" id="judge-issue"></p>

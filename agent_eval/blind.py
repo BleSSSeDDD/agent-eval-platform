@@ -62,7 +62,7 @@ def ballot(version, cards, field="answer", guidance=""):
     return template.replace("__REVIEW_DATA__", payload.replace("<", r"\u003c"))
 
 
-def review_pack(report: Report, guidance: str = "") -> bytes:
+def make_kit(report: Report, guidance: str = "") -> tuple[dict, dict]:
     validate_baseline(
         [r.case for r in report.results],
         report.judge_model,
@@ -99,6 +99,7 @@ def review_pack(report: Report, guidance: str = "") -> bytes:
                 "key": key,
                 "group": group,
                 "case": row.case.id,
+                "category": row.case.category or row.case.match,
                 "sample": "run",
                 "track": "answers",
                 "checks": [
@@ -119,8 +120,13 @@ def review_pack(report: Report, guidance: str = "") -> bytes:
         "excluded": len(report.results) - len(rows),
         "items": items,
     }
+    return {"version": version, "cards": cards, "guidance": guidance}, organizer
+
+
+def review_pack(report: Report, guidance: str = "") -> bytes:
+    deck, organizer = make_kit(report, guidance)
     archive = io.BytesIO()
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as bundle:
-        bundle.writestr("review.html", ballot(version, cards, guidance=guidance))
+        bundle.writestr("review.html", ballot(**deck))
         bundle.writestr("organizer.json", as_text(organizer))
     return archive.getvalue()

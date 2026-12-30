@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {assess,readKey} from '../web/judgments.mjs';
 import {compareJudges,linkJudge} from '../web/judge-compare.mjs';
+import {comparisonTable} from '../web/judge-view.mjs';
 
 function kit(run,decisions) {
   return {
@@ -37,6 +38,17 @@ test('compare only shared labels by case identity across random ballot codes', (
   assert.equal(result.candidate.fn,0);
   assert.equal(result.base.missing,1);
   assert.equal(result.candidate.missing,1);
+  assert.deepEqual(result.base.coverage,{scored:5,total:6,rate:5/6});
+  assert.deepEqual(result.candidate.coverage,result.base.coverage);
+  assert.equal(result.coverageDropped,false);
+  assert.equal(result.deltas.tpr.delta,.5);
+  assert.deepEqual(result.deltas.tpr.interval,[0,1]);
+  assert.equal(result.deltas.tnr.delta,0);
+  assert.deepEqual(result.deltas.tnr.interval,[-1,1]);
+  const view = String(comparisonTable(result));
+  assert.match(view,/95% CI 0 to \+100/);
+  assert.match(view,/includes zero/);
+  assert.doesNotMatch(view,/Coverage dropped/);
   assert.equal(result.candidate.info.evaluatorVersion,2);
   assert.equal(result.rows[1].key,'B1');
   assert.equal(result.rows[1].before,'fn');
@@ -45,6 +57,54 @@ test('compare only shared labels by case identity across random ballot codes', (
   assert.ok(!JSON.stringify({labels,result}).includes('private-case-'));
   assert.equal(compareJudges(labels.reports[0],next,old).counts.regressed,2);
   assert.throws(() => compareJudges(labels.reports[0],old,old),/different judge runs/);
+});
+
+test('a candidate can miss more definite labels despite fewer missing verdicts overall', () => {
+  const key = kit('1',[true,false,true,false,null,null,null]);
+  const more = kit('2',[true,null,false,null,false,false,false]);
+  key.items[0].category = more.items[0].category = 'math';
+  const {reports:[r]} = assess(key,
+    votes('a',['yes','yes','no','no','unknown','yes','yes']),
+    votes('b',['yes','yes','no','no','yes','','no']));
+  const base = linkJudge(key,key), next = linkJudge(key,more);
+  const result = compareJudges(r,base,next);
+  assert.equal(result.rows[0].category,'math');
+  assert.deepEqual(result.base.coverage,{scored:4,total:4,rate:1});
+  assert.deepEqual(result.candidate.coverage,{scored:2,total:4,rate:.5});
+  assert.equal(result.base.missing,3);
+  assert.equal(result.candidate.missing,2);
+  assert.equal(result.coverageDropped,true);
+  assert.equal(result.paired,2);
+  assert.equal(result.deltas.tpr.n,1);
+  assert.equal(result.deltas.tpr.delta,0);
+  assert.equal(result.deltas.tnr.delta,1);
+  assert.equal(result.deltas.tnr.interval,null);
+  assert.equal(result.counts.fixed,1);
+  const view = String(comparisonTable(result));
+  assert.match(view,/Coverage dropped/);
+  assert.match(view,/Small sample/);
+  assert.match(view,/No CI · one group/);
+  assert.match(view,/No verdict · 5/);
+  assert.match(view,/Baseline 3 · Candidate 2/);
+  const swapped = compareJudges(r,next,base);
+  assert.equal(swapped.coverageDropped,false);
+  assert.equal(swapped.deltas.tnr.delta,-1);
+});
+
+test('no definite labels is different from zero judge coverage', () => {
+  const key = kit('1',[null,null]), other = kit('2',[true,false]);
+  const base = linkJudge(key,key), next = linkJudge(key,other);
+  for (const known of [true,false]) {
+    const {reports:[r]} = assess(key,votes('a',[known ? 'yes' : 'unknown','']));
+    const result = compareJudges(r,base,next);
+    assert.deepEqual(result.base.coverage,{scored:0,total:known ? 1 : 0,rate:known ? 0 : null});
+    assert.equal(result.candidate.coverage.rate,known ? 1 : null);
+    assert.equal(result.deltas.tpr.delta,null);
+    assert.equal(result.deltas.tnr.delta,null);
+    assert.equal(result.deltas.tpr.reason,'no pairs');
+    assert.equal(result.coverageDropped,false);
+    assert.doesNotMatch(String(comparisonTable(result)),/undefined|NaN|Infinity|95% CI/);
+  }
 });
 
 test('rejects mismatched evidence, phase, case mapping, groups, criteria and incomplete metadata', () => {

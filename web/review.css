@@ -25,7 +25,7 @@
 .review-list small { flex-shrink:0; }
 .review-list button:hover { background:var(--bg); }
 .review-list button:focus-visible { outline-offset:-2px; }
-.review-list button[aria-pressed=true] { color:#3730a3; background:var(--tint); font-weight:600; }
+.review-list button[aria-pressed=true] { color:var(--accent-strong); background:var(--tint); font-weight:600; }
 .review-split { background:#fff0d3; color:#87520b; }
 .review-evidence > h3 { margin-top:0; }
 .review-evidence pre { max-height:15rem; }
@@ -38,7 +38,7 @@
   display:flex; gap:7px; align-items:center; cursor:pointer;
   padding:7px 10px; border:1px solid var(--line); border-radius:7px;
 }
-.review-vote .tools label:has(:checked) { color:var(--accent); border-color:#9c9ae8; background:var(--tint); }
+.review-vote .tools label:has(:checked) { color:var(--accent); border-color:var(--focus-line); background:var(--tint); }
 .review-vote input[type=radio] { cursor:pointer; width:15px; min-height:0; height:15px; margin:0; accent-color:var(--accent); }
 .view .review-vote textarea { min-height:76px; font:inherit; font-weight:400; }
 .review-vote[inert] { opacity:.55; }

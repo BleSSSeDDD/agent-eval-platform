@@ -2,11 +2,15 @@ import {assess,parseFile} from './judgments.mjs';
 import {compareJudges,linkJudge,versionName} from './judge-compare.mjs';
 import {comparisonTable,comparedRows} from './judge-view.mjs';
 import {html,percent} from './ui.mjs';
+import {connect,fetchApi,projectScope} from './access.mjs';
+import {historyView} from './judge-history.mjs';
+import {errorGroups,errorTable} from './error-analysis.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('import-dialog');
 const judgeDialog = $('judge-dialog');
 const size = 20;
+let view = 'scores', groups = [], drill, assignment, runs;
 const labels = {
   attention:'Needs review', all:'All decisions', fp:'False positive', fn:'False negative',
   disputed:'Disputed', unknown:'Unsure', missing:'Missing vote', unscored:'No verdict',
@@ -18,6 +22,7 @@ const names = {
 };
 const samples = {random:'Random sample', selected:'Selected cases', run:'All answers'};
 const criterion = id => names[id] || 'Classifier allows · ' + id.split('/')[1];
+const openHistory = historyView($('history-view'),criterion,comparisonTable);
 const vote = value => ({yes:'Yes',no:'No',unknown:'Unsure',missing:'—'}[value] ?? '—');
 const changes = {
   changed:'Changed decisions', all:'All cases', fixed:'Fixed', regressed:'Regressed',
@@ -43,6 +48,7 @@ function example() {
   const version = 'example';
   const items = [true,false,true,true,true,true,false,false,null,false,true,false].map((decision,i) => ({
     key:'B' + String(i+1).padStart(3,'0'), group:'g'+i, sample:'run', track:'answers',
+    category:['Retrieval','Calculation','Tool use'][i%3],
     checks:[{metric:'answer',field:'answer',decision}]
   }));
   function response(reviewer,votes) {
@@ -77,7 +83,7 @@ function load(data, key, sample = null) {
   candidateIndex = 1;
   caseNames = new Map((sample ? [] : key.items).filter(i => i.sample === 'run' && typeof i.case === 'string')
     .map(i => [i.key,i.case]));
-  $('sample').hidden = !!sample;
+  $('sample').hidden = !!sample || !!assignment;
   $('add-judge').hidden = !!sample;
   $('versions').hidden = !key.assignment || !study.reports.some(r => ['answer','truthful'].includes(r.metric));
   $('find').placeholder = caseNames.size ? 'Card or case ID' : 'Find card';
@@ -86,14 +92,78 @@ function load(data, key, sample = null) {
   const source = !sample && study.judgeInfo ? versionName(study.judgeInfo) : study.source;
   subtitle = source + ' · ' + mode + phase +
     (study.excluded ? ' · ' + study.excluded + ' agent errors excluded' : '');
+  view = 'scores';
   select(study.reports[0]);
 }
 
+function openView(name) {
+  view = name;
+  for (const button of document.querySelectorAll('[data-view]')) {
+    button.setAttribute('aria-pressed',String(name === button.dataset.view));
+  }
+  $('analysis-view').hidden = name === 'history';
+  $('history-view').hidden = name !== 'history';
+  $('scores-view').hidden = name !== 'scores';
+  $('errors-view').hidden = name !== 'errors';
+  $('download').hidden = name === 'history';
+  $('versions').textContent = comparison && name !== 'history' ? 'Review summary' : 'Compare versions';
+  if (name === 'history') {
+    openHistory(study,comparison,assignment ? projectScope() : 'browser');
+  }
+  if (name !== 'errors' && drill) clearDrill();
+}
+
+for (const button of document.querySelectorAll('[data-view]')) {
+  button.onclick = () => openView(button.dataset.view);
+}
+
+function breakdown() {
+  const reports = study.reports.filter(r => r.sample === slice.sample && r.track === slice.track);
+  groups = errorGroups(reports,comparison);
+  const describe = ({info}) => [versionName(info),info.evaluatorName && info.model].filter(Boolean).join(' · ');
+  const models = comparison ? {base:describe(comparison.base), candidate:describe(comparison.candidate)} :
+    {judge:study.judgeInfo ? describe({info:study.judgeInfo}) : study.source};
+  $('error-source').textContent = comparison ? criterion(slice.metric) + ' · Shared verdicts' : models.judge;
+  $('breakdown').innerHTML = errorTable(groups,models,criterion);
+}
+
+function clearDrill() {
+  drill = null;
+  $('clear-group').hidden = true;
+  $('filter').hidden = false;
+  render();
+}
+$('clear-group').onclick = () => {
+  clearDrill();
+  $('filter').focus();
+};
+$('breakdown').onclick = event => {
+  const button = event.target.closest('button[data-type]');
+  if (!button) return;
+  const entry = groups[Number(button.dataset.index)], type = button.dataset.type;
+  if (slice.metric !== entry.metric) select(study.reports.find(r =>
+    r.sample === slice.sample && r.track === slice.track && r.metric === entry.metric));
+  const field = {judge:'status',base:'before',candidate:'after'}[entry.side];
+  drill = row => row.category === entry.category && row[field] === type &&
+    !['unresolved','unscored'].includes(row.change);
+  $('clear-group').textContent = [entry.category,entry.side,labels[type]].join(' · ')+' ×';
+  $('clear-group').setAttribute('aria-label','Clear filter · '+$('clear-group').textContent);
+  $('clear-group').hidden = false;
+  $('filter').hidden = true;
+  filter('all');
+  $('clear-group').focus({preventScroll:true});
+  $('title-cases').scrollIntoView({block:'nearest'});
+};
+
 function select(report, compare = !!comparison) {
+  drill = null;
+  $('clear-group').hidden = true;
+  $('filter').hidden = false;
   slice = report;
   comparison = compare ? compareJudges(slice,judges[baseIndex],judges[candidateIndex]) : null;
-  $('subtitle').textContent = (comparison && !$('sample').hidden ? 'Labels from ' : '') + subtitle;
-  $('versions').textContent = comparison ? 'Review summary' : 'Compare versions';
+  $('subtitle').textContent = (comparison && original.source !== 'Synthetic example' ? 'Labels from ' : '') + subtitle;
+  breakdown();
+  openView(view === 'history' ? 'scores' : view);
   $('pair').hidden = !comparison;
   const choices = [
     ['sample','Sample',value => samples[value]],
@@ -176,7 +246,7 @@ function filter(id) {
 
 function render(start = 0) {
   const term = $('find').value.trim().toLowerCase();
-  const rows = (comparison ?? slice).rows.filter(row => matches(row,$('filter').value) &&
+  const rows = (comparison ?? slice).rows.filter(row => (!drill || drill(row)) && matches(row,$('filter').value) &&
     (row.key.toLowerCase().includes(term) || caseNames.get(row.key)?.toLowerCase().includes(term)));
   offset = start;
   const current = rows.slice(start,start+size);
@@ -246,7 +316,8 @@ dialog.querySelector('form').onsubmit = async event => {
 };
 $('download').onclick = () => {
   const link = document.createElement('a');
-  const report = comparison ? {...study,comparison} : study;
+  const report = {...study,...(comparison && {comparison}),
+    errorAnalysis:{sample:slice.sample,track:slice.track,groups}};
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}));
   link.download = comparison ? 'judge-comparison.json' : 'judge-validation.json';
   link.click();
@@ -262,7 +333,7 @@ function showComparison() {
     $(id).title = [...new Set([info.source,info.model,info.run].filter(Boolean))].join(' · ');
   }
   const {counts,paired,total,rows} = comparison;
-  $('coverage').textContent = paired + ' / ' + total + ' scored by both';
+  $('coverage').textContent = paired + ' / ' + total + ' paired with human labels';
   $('agreement').innerHTML = comparisonTable(comparison);
   setFilters(rows,changes,counts.fixed || counts.regressed ? 'changed' : 'all');
 }
@@ -292,18 +363,22 @@ function listJudges() {
     <span>${versionName(j.info)}</span>
     ${i < judges.length ? '' : html`<button type="button" class="btn" data-remove="${i}">Remove</button>`}
   </li>`)}`;
-  $('show-comparison').disabled = pending.length < 2 || pending.length === judges.length ||
-    !!$('judge-issue').textContent;
+  $('show-comparison').disabled = pending.length < 2 || pending.length === judges.length;
+  if (runs) runOptions();
 }
 function addVersions() {
+  runs = null;
   pending = judges.slice();
   $('judge-issue').textContent = '';
   $('more-keys').disabled = false;
   judgeDialog.querySelector('form').reset();
   listJudges();
   judgeDialog.showModal();
+  if (assignment) loadRuns(pending);
 }
 $('versions').onclick = () => {
+  if (view === 'history' && comparison) return openView('scores');
+  openView('scores');
   if (comparison) {
     comparison = null;
     select(slice);
@@ -320,18 +395,17 @@ $('judges').onclick = event => {
   pending.splice(Number(index),1);
   listJudges();
 };
-$('more-keys').onchange = async event => {
-  const files = Array.from(event.target.files);
-  event.target.value = '';
+async function addKeys(sources) {
   const session = pending;
   $('more-keys').disabled = true;
+  $('link-run').disabled = true;
   $('confirm-criterion').checked = false;
   $('judge-issue').textContent = '';
   $('show-comparison').disabled = true;
   try {
     const next = session.slice();
-    for (const file of files) {
-      const linked = linkJudge(original,await readFile(file));
+    for (const read of sources) {
+      const linked = linkJudge(original,await read());
       if (next.some(j => j.info.run === linked.info.run)) throw Error('This run is already in the comparison.');
       next.push(linked);
     }
@@ -345,6 +419,11 @@ $('more-keys').onchange = async event => {
     }
   }
 };
+$('more-keys').onchange = event => {
+  const files = Array.from(event.target.files);
+  event.target.value = '';
+  if (files.length) addKeys(files.map(file => () => readFile(file)));
+};
 judgeDialog.querySelector('form').onsubmit = event => {
   event.preventDefault();
   if ($('show-comparison').disabled) return;
@@ -354,4 +433,73 @@ judgeDialog.querySelector('form').onsubmit = event => {
   startComparison();
 };
 
-example();
+async function request(path) {
+  const response = await fetchApi(path);
+  const result = await response.json();
+  if (!response.ok) throw Error(typeof result.detail === 'string' ? result.detail : 'Could not load the review.');
+  return result;
+}
+
+function runOptions() {
+  const select = $('project-run');
+  const choices = runs.filter(r => (r.judge_model || r.evaluator_id) &&
+    !pending.some(j => j.info.run === r.id));
+  select.replaceChildren(...choices.map(r => new Option(
+    [r.version,r.evaluator_name ? r.evaluator_name+' v'+r.evaluator_version : r.judge_model,r.id.slice(0,8)].join(' · '),r.id)));
+  if (!choices.length) select.add(new Option('No additional judged runs',''));
+  $('link-run').disabled = !choices.length || $('more-keys').disabled;
+}
+
+async function loadRuns(session) {
+  $('project-judges').hidden = false;
+  $('link-run').disabled = true;
+  const select = $('project-run');
+  select.replaceChildren(new Option('Loading runs…',''));
+  try {
+    const data = await request('runs');
+    if (pending !== session) return;
+    runs = data;
+    runOptions();
+  } catch {
+    if (pending === session) select.replaceChildren(new Option('Could not load runs',''));
+  }
+}
+$('link-run').onclick = () => {
+  const id = $('project-run').value;
+  if (assignment && id) addKeys([() => request('assignments/'+assignment+'/judges/'+encodeURIComponent(id))]);
+};
+
+async function start() {
+  const main = document.querySelector('main');
+  const code = new URLSearchParams(location.hash.slice(1)).get('assignment');
+  const demo = document.documentElement.hasAttribute('data-demo');
+  if (demo) {
+    const instructions = document.querySelector('.setup');
+    instructions.innerHTML = html`<summary>Try a blind review</summary>
+      <p>Open <a href="./studio.html#assignments">Review assignments</a> to rate synthetic answers or resolve a dispute. Votes stay in this tab.</p>`;
+  }
+  if (demo && code === 'exercise') {
+    const {exampleResults} = await import('./assignment-example.mjs');
+    const {first,next,ballots} = exampleResults();
+    load(assess(first,...ballots),first,next);
+    return;
+  }
+  if (code === null || location.protocol === 'file:' || demo) {
+    example();
+    return;
+  }
+  main.inert = true;
+  try {
+    if (!/^[\w.-]{1,96}$/.test(code)) throw Error('Invalid assignment link.');
+    if (!await connect(main)) return;
+    const {organizer,first,second,third} = await request('assignments/'+code+'/validation');
+    assignment = code;
+    $('upload').hidden = true;
+    load(assess(organizer,first,second,third),organizer);
+  } catch (error) {
+    main.innerHTML = html`<section class="empty"><h1>Review unavailable</h1>
+      <p role="alert">${error.message}</p><a class="btn" href="./studio.html#assignments">Assignments</a></section>`;
+  } finally { main.inert = false; }
+}
+window.addEventListener('hashchange',() => location.reload());
+start();

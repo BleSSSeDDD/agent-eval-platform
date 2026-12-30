@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import SecretStr, StringConstraints
 
-from . import evaluators, experiments, job_store, quality, review
+from . import assignments, evaluators, experiments, job_store, quality, review
 from .models import Model
 from .store import ROOT, Store
 
@@ -148,6 +148,7 @@ def _prepare(store):
     evaluators.init(store)
     experiments.init(store)
     review.init(store)
+    assignments.init(store)
     quality.init(store)
     job_store.init(store)
     return store
@@ -275,6 +276,8 @@ _ACTIONS = {
     "/api/runs/{key}/export-traces": ("Retried trace export", "Run"),
     "/api/review/{key}/{case_id}": ("Saved review", "Run"),
     "/api/review/{key}/{case_id}/publish": ("Published label", "Run"),
+    # Do not publish the identity or activity of individual blind reviewers.
+    "/api/assignments": ("Created blind assignment", "Assignment"),
     "/api/jobs": ("Started job", "Job"),
     "/api/jobs/{key}/cancel": ("Requested cancellation", "Job"),
     "/api/jobs/{key}/retry": ("Retried job", "Job"),
@@ -321,8 +324,24 @@ def authorize(request: Request):
     state.project = {"id": key, "name": name, "role": state.role}
     if endpoint in {members, assign, remove} and state.role != "admin":
         raise HTTPException(403, "Project admin access required.")
+    if endpoint in {assignments.validation, assignments.judge} and state.role not in {
+        "editor",
+        "admin",
+    }:
+        raise HTTPException(403, "Only organizers can access assignment results.")
+    if endpoint is assignments.listing and state.role == "viewer":
+        raise HTTPException(403, "Reviewer or organizer access required.")
+    if (
+        endpoint in {assignments.queue, assignments.vote}
+        and state.directory
+        and state.role != "reviewer"
+    ):
+        raise HTTPException(403, "Only project reviewers can open a personal ballot.")
     write = request.method != "GET" and endpoint is not quality.check_policy
-    own_review = state.role == "reviewer" and endpoint is review.review
+    own_review = state.role == "reviewer" and endpoint in {
+        review.review,
+        assignments.vote,
+    }
     if write and state.role not in {"editor", "admin"} and not own_review:
         raise HTTPException(403, "This action is unavailable for your project role.")
     yield

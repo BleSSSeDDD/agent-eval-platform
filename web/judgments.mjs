@@ -65,6 +65,7 @@ export function readKey(key) {
   for (const item of key.items) {
     if (!record(item) || !name(item.key) || !cardKey(item.key) || seen.has(item.key) ||
         !name(item.group) || !name(item.track) || !['random','selected','run'].includes(item.sample) ||
+        (item.category !== undefined && !name(item.category)) ||
         !Array.isArray(item.checks) || !item.checks.length) throw Error('Invalid or duplicate card in the organizer key.');
     seen.add(item.key);
     const checks = new Set();
@@ -158,7 +159,8 @@ function result(item,check,first,second,arbiter) {
   }
   const status = outcome(human,check.decision);
   return {
-    key:item.key, group:item.group, field:check.field, decision:check.decision, status,
+    key:item.key, group:item.group, category:item.category ?? item.track,
+    field:check.field, decision:check.decision, status,
     resolved, first:a, second:b, human
   };
 }

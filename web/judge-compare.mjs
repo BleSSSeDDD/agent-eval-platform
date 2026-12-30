@@ -1,6 +1,7 @@
 // Match decisions to the original ballot's codes. Neither raw evidence nor
 // organizer-only case IDs are copied into the exported comparison.
 import {judgeInfo,outcome,readKey,summarize} from './judgments.mjs';
+import {pairedRateDelta} from './judge-intervals.mjs';
 
 export function versionName(info) {
   const title = info.evaluatorName ? info.evaluatorName + ' v' + info.evaluatorVersion : info.model;
@@ -35,6 +36,7 @@ export function linkJudge(original,candidate) {
     const id = identity(card), other = indexed.get(id);
     if (typeof id !== 'string' || !id || !other || other.track !== card.track ||
         other.sample !== card.sample || (card.sample === 'run') !== studio ||
+        (card.category && other.category && card.category !== other.category) ||
         (!studio && card.group !== other.group) ||
         !card.checks.some(c => c.metric === metric)) throw Error(error);
     indexed.delete(id);
@@ -62,7 +64,7 @@ function compareRow(row,base,candidate) {
   else if (left === null || right === null) change = 'unscored';
   else if (left === right) change = 'unchanged';
   else change = correct(after) ? 'fixed' : 'regressed';
-  return {key,group,human,left,right,before,after,change};
+  return {key,group,category:row.category,human,left,right,before,after,change};
 }
 
 function rates(rows,field) {
@@ -79,13 +81,19 @@ export function compareJudges(report,base,candidate) {
   const counts = {fixed:0,regressed:0,unchanged:0,unscored:0,unresolved:0};
   for (const row of rows) counts[row.change]++;
   // Pairwise complete observations only. A timeout is never a correction.
-  const paired = rows.filter(r => r.change !== 'unscored' && r.change !== 'unresolved');
-  const side = (info,field,decision) => ({
-    info, missing:rows.filter(r => r[decision] === null).length, ...rates(paired,field)
-  });
+  const definite = rows.filter(r => r.change !== 'unresolved');
+  const paired = definite.filter(r => r.change !== 'unscored');
+  function side(info,field,decision) {
+    const total = definite.length;
+    const scored = definite.filter(r => r[decision] !== null).length;
+    const missing = rows.filter(r => r[decision] === null).length;
+    return {info, missing, coverage:{scored,total,rate:total ? scored/total : null}, ...rates(paired,field)};
+  }
+  const left = side(base.info,'before','left'), right = side(candidate.info,'after','right');
   return {
     sample:report.sample,track:report.track,metric:report.metric,
-    base:side(base.info,'before','left'), candidate:side(candidate.info,'after','right'),
+    base:left, candidate:right, coverageDropped:right.coverage.scored < left.coverage.scored,
+    deltas:{tpr:pairedRateDelta(paired,'yes'), tnr:pairedRateDelta(paired,'no')},
     total:rows.length, paired:paired.length, counts, rows
   };
 }

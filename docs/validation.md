@@ -1,6 +1,12 @@
 # Independent review
 
-In **Studio → Review queue**, choose a judged run. Open **Independent review**, write a short acceptance rule and download one kit. Each download shuffles the cases and generates a new key.
+In **Studio → Review queue → Assignments**, choose a judged run, two reviewers and an arbiter. The arbiter sees only Yes/No disagreements. Votes are final. Organizers see progress and can open **Compare with judge** once both reviewers have started. Check completion before drawing conclusions.
+
+Team assignments require three accounts with the reviewer role. Local aliases rely on trust. The queue hides verdicts, but existing report permissions still apply. Use the offline form for reviewers who should have no access to reports.
+
+## Offline review
+
+In **Review queue → Independent review**, enter the acceptance rule and download one kit. Each download shuffles the cases and generates a new key.
 
 1. Inspect `review.html` for sensitive content and clues to the expected verdict. Give the same file to two reviewers. Keep the ZIP and `organizer.json` private.
 2. Have each person work alone and save their answers. A file can be reloaded to resume. Two browser sessions alone cannot establish independence.
@@ -10,9 +16,11 @@ A single file is a pilot. Inspect missing votes, uncertainty, disputes and judge
 
 ## Compare judges
 
-Score the same recorded answers with each judge. Export a kit for each run with identical guidance. Collect votes **once**, using only the first form. Import its key and votes, then choose **Compare versions** and add the other `organizer.json` files. For an unscored pilot, add two scored keys.
+Score the same recordings with each judge. Open **Compare versions** and select another project run. Offline, import the first kit and votes once, then add just the other `organizer.json` files with identical guidance. An unscored pilot needs two scored keys.
 
-The comparison matches cases across shuffled forms. It rejects changed inputs, references, answers, calls or splits. Confirm the same acceptance rule applies. Inspect **Fixed** and **Regressed** for individual cases. Both rates use only definite labels with both verdicts. Missing verdicts are counted separately. Older keys without an evidence fingerprint cannot be paired.
+Coverage counts scored answers among definite human labels. Rates use shared verdicts only. Changes have 95% paired bootstrap intervals over input groups when estimable. The warning below 20 groups per class is a heuristic.
+
+**Error analysis** breaks down missed and false approvals by judge, criterion and optional case `category` (defaults to the match type). **History** saves named summaries in this browser. Each series uses the same votes and paired cases. Use Export JSON for a portable report with per-card results.
 
 ## NIR v13
 

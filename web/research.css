@@ -1,4 +1,8 @@
 .settings, .heading, .sides article { padding: 16px 18px; }
+.title-row .btn:not(.primary), .analysis .btn:not(.primary) {
+  border-color:transparent; background:transparent; color:var(--accent); padding-inline:5px;
+}
+.title-row .btn:not(.primary):hover, .analysis .btn:not(.primary):hover { text-decoration:underline; }
 .settings { align-items: flex-end; gap: 16px; }
 .settings label { display: grid; gap: 4px; font-size: 13px; font-weight: 550; min-width: 0; }
 .settings select { max-width: 230px; }

@@ -85,6 +85,7 @@ class Case(Model):
     id: Key
     input: JsonValue
     expected: JsonValue
+    category: Name | None = Field(default=None, exclude_if=lambda value: value is None)
     match: Literal["exact", "vacancies", "judge"] = "exact"
     calls: list[Call] | None = None
     ordered: bool = True

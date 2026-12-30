@@ -72,6 +72,8 @@ def build(target: Path):
         html = page.read_text(encoding="utf-8").replace(
             '<html lang="en">', '<html lang="en" data-demo>'
         )
+        if name == "validation":
+            html = html.replace("connect-src 'self'", "connect-src 'none'")
         page.write_text(
             html.replace(">Local API<", ">Read-only demo<"), encoding="utf-8"
         )
