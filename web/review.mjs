@@ -1,5 +1,5 @@
 import {html, percent, evidence} from './ui.mjs';
-import {canEdit, downloadReport} from './access.mjs';
+import {canEdit, downloadReport, projectLink} from './access.mjs';
 
 const label = vote => vote == null ? 'No vote' : vote ? 'Correct' : 'Incorrect';
 const author = r => html`<bdi>${r.reviewer}</bdi>${r.local ? html` <small>local</small>` : ''}`;
@@ -274,7 +274,7 @@ export async function mount(root, {api, params, go, signal, notify, config}) {
               </label>
               <div class="tools">
                 <button class="btn" data-kit>Download review kit</button>
-                <a href="./validation.html">Compare answers ↗</a>
+                <a href="${projectLink('./validation.html')}">Compare answers ↗</a>
               </div>
             </details>` : ''}` : ''}
         </section>

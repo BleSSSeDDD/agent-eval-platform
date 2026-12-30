@@ -1,6 +1,6 @@
 import {assess,parseFile} from './judgments.mjs';
 import {compareJudges,linkJudge,versionName} from './judge-compare.mjs';
-import {comparisonTable,comparedRows} from './judge-view.mjs';
+import {arbitration,comparisonTable,comparedRows} from './judge-view.mjs';
 import {html,percent} from './ui.mjs';
 import {connect,fetchApi,projectSession} from './access.mjs';
 import {historyView} from './judge-history.mjs';
@@ -76,6 +76,7 @@ function load(data, key, sample = null) {
   if (key.assignment && key.judgeInfo) versions.push(linkJudge(key,key));
   if (sample) versions.push(linkJudge(key,sample));
   study = data;
+  if (sample) study.example = true;
   original = key;
   judges = versions;
   comparison = null;
@@ -85,7 +86,6 @@ function load(data, key, sample = null) {
     .map(i => [i.key,i.case]));
   $('sample').hidden = !!sample || !!assignment;
   $('add-judge').hidden = !!sample;
-  $('versions').hidden = !key.assignment || !study.reports.some(r => ['answer','truthful'].includes(r.metric));
   $('find').placeholder = caseNames.size ? 'Card or case ID' : 'Find card';
   const mode = study.reviewers === 1 ? 'One reviewer · Pilot' : 'Two reviewers';
   const phase = study.phase === 'audit' ? '' : ' · ' + study.phase + ' split';
@@ -96,7 +96,10 @@ function load(data, key, sample = null) {
   select(study.reports[0]);
 }
 
-function openView(name) {
+function openView(name,record = null) {
+  if (name !== 'history' && !$('history-view').hidden && location.hash.startsWith('#history=')) {
+    history.replaceState(null,'',location.pathname+location.search);
+  }
   view = name;
   for (const button of document.querySelectorAll('[data-view]')) {
     button.setAttribute('aria-pressed',String(name === button.dataset.view));
@@ -105,10 +108,15 @@ function openView(name) {
   $('history-view').hidden = name !== 'history';
   $('scores-view').hidden = name !== 'scores';
   $('errors-view').hidden = name !== 'errors';
+  $('subtitle').hidden = name === 'history';
+  $('versions').hidden = (name === 'history' && study.example) ||
+    !original.assignment || !study.reports.some(r => ['answer','truthful'].includes(r.metric));
+  $('annotation').hidden = name === 'history' || !study.annotation;
+  $('revision-issue').hidden = true;
   $('download').hidden = name === 'history';
   $('versions').textContent = comparison && name !== 'history' ? 'Review summary' : 'Compare versions';
   if (name === 'history') {
-    openHistory(study,comparison,projectSession());
+    openHistory(study,comparison,projectSession(),record);
   }
   if (name !== 'errors' && drill) clearDrill();
 }
@@ -264,7 +272,7 @@ function render(start = 0) {
       <td>${vote(row.first)}</td>${study.reviewers === 2 ? html`<td>${vote(row.second)}</td>` : ''}
       ${slice.humanOnly ? '' : html`<td>${row.decision == null ? '—' : row.decision ? 'Yes' : 'No'}</td>`}
       <td class="${row.status}">${slice.humanOnly && row.status === 'unscored' ? vote(row.human) : labels[row.status]}
-        ${row.resolved ? html`<small>Tiebreaker · ${vote(row.human)}</small>` : ''}</td>
+        ${arbitration(row)}</td>
     </tr>`)}</tbody></table></div>`;
 }
 
@@ -314,12 +322,32 @@ dialog.querySelector('form').onsubmit = async event => {
     $('issue').textContent = error.message;
   } finally { $('compare').disabled = false; }
 };
-$('download').onclick = () => {
-  const link = document.createElement('a');
+function revisionError(message) {
+  $('revision-issue').textContent = message;
+  $('revision-issue').hidden = false;
+}
+
+$('download').onclick = async () => {
+  // Capture the same pair and error breakdown even if the user changes
+  // versions while the server is checking the annotation revision.
   const report = {...study,...(comparison && {comparison}),
     errorAnalysis:{sample:slice.sample,track:slice.track,groups}};
+  if (study.annotation && !study.historical) {
+    const target = study;
+    $('download').disabled = true;
+    try {
+      const current = await request('assignments/'+assignment+'/validation');
+      if (target !== study || view === 'history') return;
+      if (current.revision !== target.annotation.revision) {
+        return revisionError('New votes are available. Refresh votes before exporting.');
+      }
+    } catch (issue) {
+      return revisionError(issue.message);
+    } finally { $('download').disabled = false; }
+  }
+  const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([JSON.stringify(report)],{type:'application/json'}));
-  link.download = comparison ? 'judge-comparison.json' : 'judge-validation.json';
+  link.download = report.comparison ? 'judge-comparison.json' : 'judge-validation.json';
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href),5000);
 };
@@ -469,9 +497,57 @@ $('link-run').onclick = () => {
   if (assignment && id) addKeys([() => request('assignments/'+assignment+'/judges/'+encodeURIComponent(id))]);
 };
 
+function displayRevision(data,pinned) {
+  const {organizer,first,second,third,revision,updated,status,revisions,latest} = data;
+  const next = assess(organizer,first,second,third);
+  next.annotation = {id:assignment,revision,status,updated};
+  next.historical = pinned;
+  if (!study) load(next,organizer);
+  else {
+    // The cards and linked judge decisions are fixed for this assignment.
+    // Change only the votes, keeping the organizer's chosen pair and order.
+    if (study.version !== next.version || study.assignment !== next.assignment) {
+      throw Error('The review deck changed. Reload this page.');
+    }
+    study = next;
+    select(study.reports[0]);
+  }
+  $('revision').replaceChildren(...revisions.slice().reverse().map(n =>
+    new Option('v'+n+(n === latest ? ' · Latest' : ''),String(n))));
+  $('revision').value = String(revision);
+  $('revision-state').textContent = [status === 'final' ? 'Final' : 'Draft',
+    pinned ? 'Saved version' : '',updated ? new Date(updated).toLocaleString() : ''].filter(Boolean).join(' · ');
+  $('latest').textContent = pinned ? 'Use latest votes' : 'Refresh votes';
+}
+
+function getRevision(number) {
+  return request('assignments/'+assignment+'/validation'+(number == null ? '' : '?revision='+number));
+}
+
+async function updateRevision(number) {
+  const main = document.querySelector('main');
+  main.inert = true;
+  try {
+    const data = await getRevision(number);
+    displayRevision(data,number != null);
+    const hash = new URLSearchParams({assignment});
+    if (number != null) hash.set('revision',String(number));
+    history.replaceState(null,'','#'+hash);
+  } catch (error) {
+    $('revision').value = String(study.annotation.revision);
+    revisionError(error.message);
+  } finally { main.inert = false; }
+}
+$('revision').onchange = event => {
+  const select = event.target;
+  updateRevision(select.selectedIndex === 0 ? null : Number(select.value));
+};
+$('latest').onclick = () => updateRevision(null);
+
 async function start() {
   const main = document.querySelector('main');
-  const code = new URLSearchParams(location.hash.slice(1)).get('assignment');
+  const params = new URLSearchParams(location.hash.slice(1));
+  const code = params.get('assignment');
   const demo = document.documentElement.hasAttribute('data-demo');
   if (demo) {
     const instructions = document.querySelector('.setup');
@@ -493,13 +569,20 @@ async function start() {
     if (!await connect(main)) return;
     if (code === null) {
       example();
+      if (params.has('history')) {
+        const key = params.get('history');
+        if (!/^[a-f0-9]{64}$/.test(key)) throw Error('Invalid comparison link.');
+        openView('history',key);
+      }
       return;
     }
-    if (!/^[\w.-]{1,96}$/.test(code)) throw Error('Invalid assignment link.');
-    const {organizer,first,second,third} = await request('assignments/'+code+'/validation');
+    const version = params.get('revision');
+    if (!/^[\w.-]{1,96}$/.test(code) || (version !== null && !/^\d{1,16}$/.test(version))) {
+      throw Error('Invalid assignment link.');
+    }
     assignment = code;
     $('upload').hidden = true;
-    load(assess(organizer,first,second,third),organizer);
+    displayRevision(await getRevision(version),version !== null);
   } catch (error) {
     main.innerHTML = html`<section class="empty"><h1>Review unavailable</h1>
       <p role="alert">${error.message}</p><a class="btn" href="./studio.html#assignments">Assignments</a></section>`;

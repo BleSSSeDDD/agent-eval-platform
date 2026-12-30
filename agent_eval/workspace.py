@@ -152,6 +152,16 @@ def _record(sql, project, user, action, target):
     )
 
 
+def _stop_review(sql, project, user):
+    # Keep this with membership, even when the project's ballots use a separate DB.
+    # Only assignments created after the interruption can use this account again.
+    sql(
+        "INSERT INTO eval_review_stops (project_id,username,stamp) VALUES (?,?,?) "
+        "ON CONFLICT(project_id,username) DO UPDATE SET stamp=excluded.stamp",
+        (project, user, datetime.now(UTC).isoformat()),
+    )
+
+
 def _prepare(store):
     evaluators.init(store)
     experiments.init(store)
@@ -182,6 +192,7 @@ class Workspace:
         self.accounts = Accounts()
         self.base = base
         self.lock = Lock()
+        self.reviewer_accounts = None
         with base.session() as sql:
             sql(
                 "CREATE TABLE IF NOT EXISTS eval_projects ("
@@ -197,6 +208,11 @@ class Workspace:
                 "role TEXT NOT NULL, PRIMARY KEY(project_id,username))"
             )
             sql(
+                "CREATE TABLE IF NOT EXISTS eval_review_stops ("
+                "project_id TEXT REFERENCES eval_projects(id), username TEXT NOT NULL, "
+                "stamp TEXT NOT NULL, PRIMARY KEY(project_id,username))"
+            )
+            sql(
                 "CREATE TABLE IF NOT EXISTS eval_activity ("
                 "project_id TEXT REFERENCES eval_projects(id), stamp TEXT NOT NULL, "
                 "actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL)"
@@ -210,6 +226,23 @@ class Workspace:
             key: (name, _prepare(base if key == "default" else base.project(key)))
             for key, name in rows
         }
+
+    def sync_reviewers(self, directory):
+        if directory is None:
+            return
+        # A directory edit can remove an account or make it the workspace owner
+        # without touching project membership. Record observed losses durably.
+        eligible = frozenset(directory.users) - {directory.owner}
+        if self.reviewer_accounts == eligible:
+            return
+        with self.lock:
+            with self.base.session() as sql:
+                for project, user in sql(
+                    "SELECT project_id,username FROM eval_members WHERE role='reviewer'"
+                ).fetchall():
+                    if user not in eligible:
+                        _stop_review(sql, project, user)
+            self.reviewer_accounts = eligible
 
     def create(self, name, user):
         key = uuid4().hex
@@ -307,6 +340,7 @@ def authorize(request: Request):
     state.directory, state.user = workspace.accounts.identify(
         request.cookies.get(COOKIE)
     )
+    workspace.sync_reviewers(state.directory)
     endpoint = request.scope["endpoint"]
     if endpoint in {status, login}:
         yield
@@ -449,6 +483,12 @@ def _change(request, user, role):
             ).fetchone()
         ):
             raise HTTPException(403, "Project admin access required.")
+        previous = sql(
+            "SELECT role FROM eval_members WHERE project_id=? AND username=?",
+            (project, user),
+        ).fetchone()
+        if previous and previous[0] != role:
+            _stop_review(sql, project, user)
         if role:
             if user not in directory.users:
                 raise LookupError("Unknown account.")

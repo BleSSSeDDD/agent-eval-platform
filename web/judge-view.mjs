@@ -47,6 +47,12 @@ export function comparisonTable(result) {
   </div>`;
 }
 
+export function arbitration(row) {
+  if (!row.third) return '';
+  const value = {missing:'Pending',unknown:'Unsure',yes:'Yes',no:'No'}[row.third];
+  return html`<small>Tiebreaker · ${value}</small>`;
+}
+
 export function comparedRows(rows,caseNames,changes,labels) {
   function decision(value,status) {
     return html`<td class="${status}">${value == null ? '—' : value ? 'Yes' : 'No'}
@@ -56,7 +62,7 @@ export function comparedRows(rows,caseNames,changes,labels) {
     <thead><tr><th>Card</th><th>Human</th><th>Baseline</th><th>Candidate</th><th>Result</th></tr></thead>
     <tbody>${rows.map(row => html`<tr>
       <td class="mono">${row.key}${caseNames.has(row.key) ? html`<small>${caseNames.get(row.key)}</small>` : ''}</td>
-      <td>${labels[row.human] ?? (row.human === 'yes' ? 'Yes' : 'No')}</td>
+      <td>${labels[row.human] ?? (row.human === 'yes' ? 'Yes' : 'No')}${arbitration(row)}</td>
       ${decision(row.left,row.before)}${decision(row.right,row.after)}
       <td class="${row.change}">${changes[row.change]}</td>
     </tr>`)}</tbody>

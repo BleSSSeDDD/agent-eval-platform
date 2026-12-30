@@ -5,8 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from agent_eval import assignments
 from agent_eval.api import app
 
 BASE = "/api/assignments"
@@ -300,3 +302,218 @@ def test_team_authorization_blinding_and_revocation(tmp_path, monkeypatch):
         assert local.get(queue + "?reviewer=Ann").status_code == 404
         assert local.get(validation).status_code == 404
         assert local.get(local_path + "/queue?reviewer=Ann").status_code == 200
+
+
+def test_annotation_revisions_and_legacy_ballots_survive_restart():
+    with client() as api:
+        path = create(api, run(api))
+        validation = path + "/validation"
+        cards = api.get(path + "/queue?reviewer=Ann").json()["cards"]
+
+        def cast(person, index, value):
+            return api.put(
+                path + "/votes/" + cards[index]["key"],
+                json={"reviewer": person, "vote": value},
+            )
+
+        first = api.get(BASE).json()["assignments"][0]
+        assert first["revision"] == 0 and first["status"] == "draft"
+        cast("Ann", 0, "yes").raise_for_status()
+        with app.state.store.session() as sql, pytest.raises(HTTPException) as error:
+            assignments.annotation_state(sql, first["id"], 0)
+        assert error.value.status_code == 412
+        cast("Bob", 0, "no").raise_for_status()
+        before = api.get(validation).json()
+        assert before["revisions"] == [2]
+        assert before["revision"] == 2 and before["status"] == "draft"
+        assert cast("Bob", 0, "yes").status_code == 409
+        cast("Kim", 0, "yes").raise_for_status()
+        for i in range(1, 4):
+            cast("Ann", i, "unknown").raise_for_status()
+            cast("Bob", i, "yes").raise_for_status()
+        current = api.get(validation).json()
+        assert current["revisions"] == list(range(2, 10))
+        assert current["revision"] == current["latest"] == 9
+        assert current["updated"] >= before["updated"]
+        assert current["status"] == "final"
+        with app.state.store.session() as sql:
+            assert assignments.annotation_state(sql, first["id"], 0) == {
+                name: current[name] for name in ("revision", "status", "updated")
+            }
+        assert api.get(validation + "?revision=-1").status_code == 422
+        assert api.get(validation + "?revision=1").status_code == 409
+        assert api.get(validation + "?revision=10").status_code == 404
+        old = api.get(validation + "?revision=2").json()
+        assert old == {**before, "latest": 9, "revisions": current["revisions"]}
+        assert api.get(BASE).json()["assignments"][0]["status"] == "final"
+
+        # Simulate the original schema. Votes have authors but no sequence or time.
+        with app.state.store.session() as sql:
+            sql("DROP TABLE eval_assignment_events")
+    for _ in range(2):
+        with client() as api:
+            migrated = api.get(validation + "?revision=0").json()
+            assert migrated == {
+                **current,
+                "revision": 0,
+                "latest": 0,
+                "revisions": [0],
+                "updated": None,
+            }
+            assert api.get(path + "/queue?reviewer=Ann").json()["done"] == 4
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+def test_team_replacement_preserves_authorship_and_independence(
+    backend, tmp_path, monkeypatch
+):
+    if backend == "postgres":
+        if not os.getenv("TEST_POSTGRES_URL"):
+            pytest.skip("set TEST_POSTGRES_URL to a disposable database")
+        monkeypatch.setenv("DATABASE_URL", os.environ["TEST_POSTGRES_URL"])
+    accounts = tmp_path / "members.json"
+    users = ["owner", "Ann", "Bob", "Kim", "Eve", "Tim", "Sue", "Ed", "Vic"]
+    tokens = {name: secrets.token_urlsafe(32) for name in users}
+
+    def configure(exclude=None):
+        active = {k: v for k, v in tokens.items() if k != exclude}
+        accounts.write_text(json.dumps({"owner": "owner", "users": active}))
+
+    def login(user):
+        api.post(
+            "/api/workspace/login", json={"user": user, "token": tokens[user]}
+        ).raise_for_status()
+
+    def role(name, value="reviewer"):
+        api.put(members + name, json={"role": value}).raise_for_status()
+
+    def assignment():
+        return api.get(BASE).json()["assignments"][0]
+
+    def replace(name, candidate):
+        return api.put(
+            path + "/replace", json={"reviewer": name, "replacement": candidate}
+        )
+
+    def cast(index, value):
+        return api.put(path + "/votes/" + keys[index], json={"vote": value})
+
+    configure()
+    monkeypatch.setenv("EVAL_USERS_FILE", str(accounts))
+    members = "/api/workspace/members/"
+    with client() as api:
+        login("owner")
+        project = api.post("/api/workspace/projects", json={"name": uuid4().hex}).json()
+        api.headers["X-Eval-Project"] = project["id"]
+        for user in users[1:-2]:
+            role(user)
+        role("Ed", "editor")
+        role("Vic", "viewer")
+        original = run(api)
+        path = create(api, original)
+        queue = path + "/queue"
+        validation = path + "/validation"
+        login("Ann")
+        keys = [c["key"] for c in api.get(queue).json()["cards"]]
+        cast(0, "no").raise_for_status()
+        login("owner")
+        role("Ann", "viewer")
+        login("Ann")
+        assert api.get("/api/runs/" + original).status_code == 200
+        login("owner")
+        role("Ann")
+        role("Vic")
+        api.delete(members + "Bob").raise_for_status()
+        role("Bob")
+        configure("Kim")
+        assert all(not p["available"] for p in assignment()["progress"])
+        configure()
+    with client() as api:
+        api.headers["X-Eval-Project"] = project["id"]
+        for user in ("Ann", "Bob", "Kim"):
+            login(user)
+            assert not api.get(BASE).json()["assignments"]
+            assert api.get(queue).status_code == 404
+            assert cast(1, "yes").status_code == 404
+        login("Ed")
+        item = assignment()
+        assert all(p["replaceable"] for p in item["progress"])
+        assert "Vic" in item["blocked_reviewers"]
+        for invalid in ("Ann", "Kim", "Ed", "Vic", "owner", "missing"):
+            assert replace("Ann", invalid).status_code == 422
+        first = replace("Ann", "Eve").json()
+        assert first["revision"] == 2
+        assert first["previous_reviewers"] == ["Ann"]
+        assert first["progress"][0]["previous"][0]["done"] == 1
+        assert replace("Bob", "Ann").status_code == 422
+        assert replace("Bob", "Eve").status_code == 422
+        assert replace("Eve", "Sue").status_code == 409
+        replace("Bob", "Tim").raise_for_status()
+        replace("Kim", "Sue").raise_for_status()
+        login("Eve")
+        personal = assignment()
+        assert set(personal) == {"id", "guidance", "created_at", "mine", "total"}
+        assert personal["total"] == personal["mine"]["total"] == 3
+        assert personal["mine"]["done"] == 0
+        remaining = api.get(queue).json()["cards"]
+        assert [c["key"] for c in remaining] == keys[1:]
+        assert all(c["vote"] is None for c in remaining)
+        assert cast(0, "yes").status_code == 404
+        for i in range(1, 4):
+            cast(i, "yes").raise_for_status()
+        login("Tim")
+        for i, value in enumerate(("yes", "no", "yes", "yes")):
+            cast(i, value).raise_for_status()
+        login("Sue")
+        cast(0, "yes").raise_for_status()
+        cast(1, "unknown").raise_for_status()
+        login("owner")
+        previous = api.get(validation).json()
+        assert previous["first"]["answers"][keys[0]] == {"answer": "no"}
+        assert previous["status"] == "draft"
+        assert assignment()["progress"][2]["replaceable"]
+        tokens["Joy"] = secrets.token_urlsafe(32)
+        configure()
+        role("Joy")
+        result = replace("Sue", "Joy").json()
+        assert result["revision"] == previous["revision"] + 1
+        assert result["progress"][2]["previous"][-1] == {
+            "reviewer": "Sue",
+            "done": 2,
+            "reopened": 1,
+        }
+        login("Joy")
+        assert assignment()["mine"]["total"] == 1
+        assert assignment()["mine"]["done"] == 0
+        pending = api.get(queue).json()["cards"]
+        assert len(pending) == 1 and pending[0]["key"] == keys[1]
+        assert pending[0]["vote"] is None
+        assert cast(0, "no").status_code == 404
+        cast(1, "unknown").raise_for_status()
+        login("owner")
+        # A previous arbiter remains ineligible even without a membership change.
+        assert replace("Joy", "Sue").status_code == 422
+        tokens["Pat"] = secrets.token_urlsafe(32)
+        configure()
+        role("Pat")
+        replace("Joy", "Pat").raise_for_status()
+        login("Pat")
+        assert assignment()["mine"] == {
+            "role": "arbiter",
+            "reviewer": "Pat",
+            "done": 0,
+            "total": 1,
+        }
+        assert api.get(queue).json()["cards"] == pending
+        cast(1, "no").raise_for_status()
+        login("Ed")
+        latest = api.get(validation).json()
+        assert latest["status"] == "final"
+        assert latest["third"]["answers"] == {
+            keys[0]: {"answer": "yes"},
+            keys[1]: {"answer": "no"},
+        }
+        older = api.get(validation, params={"revision": previous["revision"]}).json()
+        assert older["third"] == previous["third"]
+        assert older["updated"] == previous["updated"]
+        assert older["status"] == "draft"

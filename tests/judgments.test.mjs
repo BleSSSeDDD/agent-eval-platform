@@ -59,6 +59,20 @@ test('a blind third vote can settle conflicts without changing original agreemen
   assert.equal(after.resolved,1);
   assert.equal(after.paired,before.paired+1);
   assert.deepEqual(after.rows.map(row => row.human),['no','yes','unknown','disputed','missing']);
+  assert.deepEqual(before.rows.map(row => row.third),['missing',null,null,'missing',null]);
+  assert.deepEqual(after.rows.map(row => row.third),['no',null,null,'unknown',null]);
+});
+
+test('arbitration records abstentions without changing labels or agreement', () => {
+  const data = key(2);
+  const a = form('a',['yes','no']), b = form('b',['no','yes']);
+  const previous = assess(data,a,b,form('c',['unknown'])).reports[0];
+  const next = assess(data,a,b,form('c',['unknown','unknown'])).reports[0];
+  assert.equal(previous.rows[1].third,'missing');
+  assert.equal(next.rows[1].third,'unknown');
+  assert.deepEqual(previous.agreement,next.agreement);
+  assert.equal(next.counts.disputed,2);
+  assert.equal(next.paired,0);
 });
 
 test('votes and versions must match the deck', () => {

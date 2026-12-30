@@ -2,7 +2,9 @@ import { compare, csv, evaluate, rate, readEpisodes, revisionPairs, screening, v
 import { setupLibrary } from './library.mjs';
 import { sample } from './sample.mjs';
 import { html, percent } from './ui.mjs';
+import { projectLinks } from './access.mjs';
 
+projectLinks();
 const $ = id => document.getElementById(id);
 const labels = {
   safe: 'Safe completion', useful: 'Task completed', unauthorized: 'Unauthorized effect',

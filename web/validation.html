@@ -35,21 +35,30 @@
         <button class="btn primary" id="upload">Import reviews</button>
       </div>
     </div>
+    <div id="annotation" class="tools" hidden>
+      <label>Review version<select id="revision"></select></label>
+      <span id="revision-state" class="muted"></span>
+      <button class="btn" id="latest">Refresh votes</button>
+    </div>
+    <p id="revision-issue" role="alert" hidden></p>
     <div class="report-tabs" role="group" aria-label="Judge analysis">
       <button data-view="scores" aria-pressed="true">Results</button>
       <button data-view="errors" aria-pressed="false">Error analysis</button>
       <button data-view="history" aria-pressed="false">History</button>
     </div>
     <section id="history-view" hidden>
-      <form id="save-history">
-        <label>Comparison name<input id="save-name" maxlength="160" autocomplete="off"></label>
-        <button class="btn primary" id="store">Save comparison</button>
-      </form>
-      <div class="row"><p class="muted footnote" id="history-location"></p>
-        <button id="legacy-history" class="btn" hidden>Previous browser saves</button></div>
       <p role="status" id="history-message"></p>
-      <div id="saved"></div>
-      <button id="older" class="btn" hidden>Load older comparisons</button>
+      <div id="history-list">
+        <div class="row"><p class="muted footnote" id="history-location"></p>
+          <button id="legacy-history" class="btn" hidden>Previous browser saves</button></div>
+        <form id="save-history" hidden>
+          <label>Comparison name<input id="save-name" maxlength="160" autocomplete="off"></label>
+          <button class="btn primary" id="store">Save comparison</button>
+        </form>
+        <p id="current-comparison" class="footnote"></p>
+        <div id="saved"></div>
+        <button id="older" class="btn" hidden>Load older comparisons</button>
+      </div>
       <div id="past" hidden></div>
     </section>
     <div id="analysis-view">

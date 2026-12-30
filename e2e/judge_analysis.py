@@ -70,44 +70,58 @@ def test_example_dispute_and_saved_comparison(tmp_path):
         assert not requests
 
 
+def assignment(request):
+    cases = [
+        {"id": "secret-1", "input": "A", "expected": "12", "category": "Totals"},
+        {"id": "secret-2", "input": "B", "expected": "34", "category": "Lookup"},
+    ]
+    dataset = request.post(
+        "/api/datasets", data={"name": "Trial", "cases": cases}
+    ).json()
+
+    def run(rule):
+        evaluator = request.post(
+            "/api/evaluators",
+            data={"name": rule, "config": {"kind": "offline", "rule": rule}},
+        ).json()
+        response = request.post(
+            "/api/runs",
+            data={
+                "version": rule,
+                "dataset_id": dataset["id"],
+                "evaluator_id": evaluator["id"],
+                "predictions": [
+                    {"id": c["id"], "output": c["expected"] + " items"} for c in cases
+                ],
+            },
+        )
+        assert response.ok
+        return response.json()["id"]
+
+    first, second = run("exact"), run("contains")
+    key = request.post(
+        "/api/assignments",
+        data={"run_id": first, "reviewers": ["A", "B"], "arbiter": "C"},
+    ).json()["id"]
+    return key, second
+
+
+def compare(page, second):
+    page.locator("#versions").click()
+    page.locator("#project-run").select_option(second)
+    page.locator("#link-run").click()
+    expect(page.locator("#judges li")).to_have_count(2)
+    expect(page.locator("#link-run")).to_be_disabled()
+    page.locator("#confirm-criterion").check()
+    page.locator("#show-comparison").click()
+
+
 def test_link_another_project_run_with_no_file_upload(tmp_path, monkeypatch):
     monkeypatch.setenv("EVAL_SQLITE", str(tmp_path / "votes.db"))
     with visit(app) as page:
         page.set_default_timeout(6000)
         request = page.request
-        cases = [
-            {"id": "secret-1", "input": "A", "expected": "12", "category": "Totals"},
-            {"id": "secret-2", "input": "B", "expected": "34", "category": "Lookup"},
-        ]
-        dataset = request.post(
-            "/api/datasets", data={"name": "Trial", "cases": cases}
-        ).json()
-
-        def run(rule):
-            evaluator = request.post(
-                "/api/evaluators",
-                data={"name": rule, "config": {"kind": "offline", "rule": rule}},
-            ).json()
-            response = request.post(
-                "/api/runs",
-                data={
-                    "version": rule,
-                    "dataset_id": dataset["id"],
-                    "evaluator_id": evaluator["id"],
-                    "predictions": [
-                        {"id": c["id"], "output": c["expected"] + " items"}
-                        for c in cases
-                    ],
-                },
-            )
-            assert response.ok
-            return response.json()["id"]
-
-        first, second = run("exact"), run("contains")
-        key = request.post(
-            "/api/assignments",
-            data={"run_id": first, "reviewers": ["A", "B"], "arbiter": "C"},
-        ).json()["id"]
+        key, second = assignment(request)
         path = "/api/assignments/" + key
         for person in "AB":
             queue = request.get(path + "/queue?reviewer=" + person).json()
@@ -119,13 +133,7 @@ def test_link_another_project_run_with_no_file_upload(tmp_path, monkeypatch):
                 ).ok
         page.goto("/validation.html#assignment=" + key)
         expect(page.locator("#coverage")).to_contain_text("2 / 2 paired")
-        page.locator("#versions").click()
-        page.locator("#project-run").select_option(second)
-        page.locator("#link-run").click()
-        expect(page.locator("#judges li")).to_have_count(2)
-        expect(page.locator("#link-run")).to_be_disabled()
-        page.locator("#confirm-criterion").check()
-        page.locator("#show-comparison").click()
+        compare(page, second)
         expect(page.locator("#agreement")).to_contain_text("Regressed · 1")
         expect(page.locator("#agreement")).to_contain_text("Fixed · 1")
         page.locator('[data-view="errors"]').click()
@@ -201,6 +209,95 @@ def test_link_another_project_run_with_no_file_upload(tmp_path, monkeypatch):
         page.locator('[data-history="copy"]').click()
         expect(page.locator("#history-message")).to_contain_text("Copied to Default")
         expect(page.locator("#saved")).to_contain_text("Version check")
-        assert (
-            request.get("/api/judge-history").json()["items"][0]["id"] == receipt["id"]
-        )
+        restored = request.get("/api/judge-history").json()["items"][0]
+        assert restored["id"] != receipt["id"] and restored["title"] == body["title"]
+        assert request.get("/api/judge-history/" + receipt["id"]).status == 404
+
+
+def test_refresh_votes_draft_and_final_permalinks(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVAL_SQLITE", str(tmp_path / "revisions.db"))
+    with visit(app) as page:
+        page.set_default_timeout(8000)
+        api = page.request
+        key, other = assignment(api)
+        path = "/api/assignments/" + key
+        cards = api.get(path + "/queue?reviewer=A").json()["cards"]
+
+        def vote(person, index, value):
+            assert api.put(
+                path + "/votes/" + cards[index]["key"],
+                data={"reviewer": person, "vote": value},
+            ).ok
+
+        vote("A", 0, "yes")
+        vote("B", 0, "yes")
+        page.goto("/validation.html#assignment=" + key)
+        expect(page.locator("#revision-state")).to_contain_text("Draft")
+        draft = page.locator("#revision").input_value()
+        compare(page, other)
+        history = page.locator('[data-view="history"]')
+        results = page.locator('[data-view="scores"]')
+        history.click()
+        page.locator("#save-name").fill("First pair")
+        page.locator("#store").click()
+        expect(page.locator("#saved table")).to_have_count(1)
+        saved = api.get("/api/judge-history").json()["items"][0]
+        assert saved["annotation"]["revision"] == int(draft)
+        assert saved["status"] == "draft"
+
+        vote("A", 1, "yes")
+        vote("B", 1, "no")
+        vote("C", 1, "no")
+        page.locator("#save-name").fill("Full review")
+        with page.expect_response(
+            lambda r: (
+                r.request.method == "POST" and r.url.endswith("/api/judge-history")
+            )
+        ) as stale:
+            page.locator("#store").click()
+        assert stale.value.status == 412
+        expect(page.locator("#history-message")).to_contain_text("changed")
+        results.click()
+        page.locator("#download").click()
+        expect(page.locator("#revision-issue")).to_contain_text("Refresh")
+        page.locator("#latest").click()
+        expect(page.locator("#revision-state")).to_contain_text("Final")
+        expect(page.locator("#coverage")).to_contain_text("2 / 2 paired")
+        expect(page.locator("#candidate")).to_have_value("1")
+        waiting = []
+        page.route("**/validation", waiting.append, times=1)
+        with page.expect_download() as save:
+            with page.expect_request("**/validation"):
+                page.locator("#download").click()
+            page.locator("#baseline").select_option("1")
+            page.locator("#versions").click()
+            waiting.pop().continue_()
+        assert save.value.suggested_filename == "judge-comparison.json"
+        report = json.loads(save.value.path().read_bytes())
+        assert report["annotation"]["status"] == "final"
+        assert report["comparison"]["candidate"]["info"]["run"] == other
+        assert report["reports"][0]["rows"][1]["third"] == "no"
+
+        page.locator("#versions").click()
+        page.locator("#baseline").select_option("0")
+        history.click()
+        expect(page.locator("#save-name")).to_have_value("Full review")
+        page.locator("#store").click()
+        expect(page.locator("#saved tbody tr")).to_have_count(2)
+        final, original = api.get("/api/judge-history").json()["items"]
+        assert final["status"] == "final" and final["paired"] == 2
+        assert final["annotation"]["revision"] > int(draft)
+        assert original == saved
+        page.goto("/validation.html?project=default#history=" + saved["id"])
+        expect(page.locator("#past")).to_contain_text("First pair")
+        page.reload()
+        expect(page.locator("#past")).to_contain_text("1 / 2 paired")
+        page.locator('#past a[href*="assignment="]').click()
+        expect(page.locator("#coverage")).to_contain_text("1 / 2 paired")
+        expect(page.locator("#revision")).to_have_value(draft)
+        expect(page.locator("#revision-state")).to_contain_text("Saved version")
+        page.locator("#latest").click()
+        expect(page.locator("#coverage")).to_contain_text("2 / 2 paired")
+        page.locator("#revision").select_option(draft)
+        expect(page.locator("#coverage")).to_contain_text("1 / 2 paired")
+        assert "revision=" + draft in page.url

@@ -83,11 +83,13 @@ export async function mount(root, {api, html, notify, signal, config}) {
     };
   }
 
-  function membersPanel({members, users}) {
+  function membersPanel({members, users}, removedReviewer) {
     const panel = $('[aria-label=Members]');
     const available = users.filter(name => !members.some(row => row.user === name));
     panel.innerHTML = html`<h2>Members of ${project.name}</h2>
       <p class="muted">Reviewers see only their own assignments. Viewers inspect reports. Editors run experiments and publish labels. Admins manage members.</p>
+      ${removedReviewer ? html`<p role="status">${removedReviewer} can no longer finish previous assignments.
+        <a href="#assignments">Reassign remaining cards</a></p>` : ''}
       <div class="stack">${members.map(row => {
         const fixed = row.user === user || row.owner;
         return html`<div class="member-row" data-user="${row.user}">
@@ -108,6 +110,11 @@ export async function mount(root, {api, html, notify, signal, config}) {
       <span class="error" role="alert"></span>`;
     function change(button, name, role) {
       if (button.disabled) return;
+      const leaving = members.some(row => row.user === name && row.role === 'reviewer') && role !== 'reviewer';
+      const warning = role ? 'Give ' + name + ' access to reports in ' + project.name + '?' :
+        'Remove ' + name + ' from ' + project.name + '?';
+      if ((!role || leaving) && !confirm(warning + (leaving ?
+        ' They will permanently lose access to unfinished assignments, even if you restore their role. Saved votes remain. Reassign the remaining cards to another reviewer.' : ''))) return;
       const options = role ? {method:'PUT',body:{role}} : {method:'DELETE'};
       // Each response replaces the whole list. Keep writes in order across rows.
       const controls = panel.querySelectorAll('button:enabled, select:enabled');
@@ -115,7 +122,7 @@ export async function mount(root, {api, html, notify, signal, config}) {
       run(button,async () => {
         const result = await api('workspace/members/' + encodeURIComponent(name), options);
         if (!signal.aborted) {
-          membersPanel(result);
+          membersPanel(result, leaving ? name : null);
           await refresh();
         }
       },panel.querySelector('[role=alert]')).finally(() => {
@@ -137,9 +144,7 @@ export async function mount(root, {api, html, notify, signal, config}) {
         select.onchange = () => { save.disabled = select.value === original; };
         save.onclick = () => change(save,name,select.value);
       }
-      if (remove) remove.onclick = () => {
-        if (confirm('Remove ' + name + ' from ' + project.name + '?')) change(remove,name);
-      };
+      if (remove) remove.onclick = () => change(remove,name);
     }
   }
   if (manage) membersPanel(people);

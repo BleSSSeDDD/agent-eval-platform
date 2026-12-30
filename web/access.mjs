@@ -11,20 +11,36 @@ function reset(preserveLink = false) {
   location.reload();
 }
 
-function projectLinks(id) {
-  // Keep the project when copying a report or opening it in a new tab.
+export function projectLink(path, id = current?.id) {
+  return id ? path + '?project=' + encodeURIComponent(id) : path;
+}
+
+function selectedProject() {
+  const requested = new URLSearchParams(location.search).getAll('project');
+  // An empty or ambiguous URL must not silently open Default.
+  if (requested.length) return requested.length === 1 ? requested[0] : '';
+  try { return sessionStorage.getItem(selection); }
+  catch { return null; }
+}
+
+// The session explorer has no API access. Pass through the project without loading the account.
+export function projectLinks(id = selectedProject()) {
+  if (id == null || document.documentElement.hasAttribute('data-demo')) return;
   const url = new URL(location.href);
   url.searchParams.set('project', id);
   history.replaceState(history.state, '', url);
-  function apply(event) {
-    const link = event.target.closest('a[href^="./#"],a[href^="./studio.html"]');
+  const pages = 'a[href^="./#"],a[href^="./studio.html"],a[href^="./research.html"],a[href^="./validation.html"]';
+  function apply(link) {
     if (!link) return;
     const target = new URL(link.href);
+    if (target.searchParams.has('project')) return;
     target.searchParams.set('project', id);
     link.href = target;
   }
+  for (const link of document.querySelectorAll(pages)) apply(link);
+  // Reports and Studio also render links after loading data.
   for (const type of ['pointerdown', 'contextmenu', 'click']) {
-    document.addEventListener(type, apply, true);
+    document.addEventListener(type, event => apply(event.target.closest(pages)), true);
   }
 }
 
@@ -78,7 +94,7 @@ export async function downloadReport(path, filename, options) {
 
 export function switchProject(id) {
   sessionStorage.setItem(selection, id);
-  history.replaceState(null, '', './studio.html#workspace');
+  history.replaceState(null, '', projectLink('./studio.html', id) + '#workspace');
   location.reload();
 }
 
@@ -136,10 +152,10 @@ export async function connect(main) {
       login(main);
       return false;
     }
-    const requested = new URLSearchParams(location.search).get('project');
-    const selected = requested || sessionStorage.getItem(selection);
-    current = account.projects.find(item => item.id === selected) || account.projects[0];
-    if (requested && requested !== current?.id) {
+    const selected = selectedProject();
+    current = selected == null ? account.projects[0] : account.projects.find(item => item.id === selected);
+    if (selected != null && !current) {
+      if (!new URLSearchParams(location.search).has('project')) sessionStorage.removeItem(selection);
       main.innerHTML = html`<section class="panel sign-in"><h1>Project unavailable</h1>
         <p>Check your project membership or open a different project.</p>
         <a class="btn" href="./studio.html#workspace">Open workspace</a></section>`;
@@ -156,14 +172,14 @@ export async function connect(main) {
     }
     sessionStorage.setItem(selection, current.id);
     if (current.role === 'reviewer' && main.id !== 'workspace') {
-      location.replace('./studio.html?project='+encodeURIComponent(current.id)+'#assignments');
+      location.replace(projectLink('./studio.html') + '#assignments');
       return false;
     }
-    if (current.id !== 'default') projectLinks(current.id);
     document.querySelector('#environment').innerHTML = html`
       <a class="project" href="./studio.html#workspace" title="${current.name} · Manage projects">
         <span class="status">${current.name}</span>${account.team ? html`<span class="user">· ${account.user}</span>` : ''}
       </a>${current.role === 'reviewer' ? '' : html`<a href="./docs">API docs ↗</a>`}`;
+    projectLinks(current.id);
     // A cached document can still contain the last user's project.
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
     return true;

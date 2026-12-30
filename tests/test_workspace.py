@@ -256,7 +256,7 @@ def test_access_matrix_covers_every_api_method(team, role):
             elif path.startswith("/api/assignments"):
                 if method == "get" and path == "/api/assignments":
                     allowed = role != "viewer"
-                elif path.endswith("/queue") or method == "put":
+                elif path.endswith("/queue") or "/votes/" in path:
                     allowed = role == "reviewer"
                 else:
                     allowed = role in {"admin", "editor"}

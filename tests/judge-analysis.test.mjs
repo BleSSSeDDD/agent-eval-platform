@@ -39,6 +39,56 @@ test('separate cohorts for changed votes, cases, phases and late disputes',async
   assert.doesNotMatch(JSON.stringify(saved),/B1|Math|"first"|"rows"|"human"/);
 });
 
+test('exchanging whole ballots preserves the comparison, swapping one disagreement does not',async () => {
+  const study = structuredClone(data);
+  const [a,b] = study.reports[0].rows;
+  a.second = 'no';
+  b.second = 'yes';
+  const swap = row => { [row.first,row.second] = [row.second,row.first]; };
+  const original = await snapshot(study,pair,'Original');
+  swap(a);
+  assert.notEqual((await snapshot(study,pair,'One card')).cohort,original.cohort);
+  swap(b);
+  study.reports[0].rows.reverse();
+  const exchanged = await snapshot(study,{...pair,rows:pair.rows.toReversed()},'Exchanged');
+  assert.equal(exchanged.id,original.id);
+  const reversed = await snapshot(study,{...pair,base:pair.candidate,candidate:pair.base},'Reversed');
+  assert.equal(reversed.cohort,original.cohort);
+  assert.notEqual(reversed.id,original.id);
+});
+
+test('third votes and annotation revisions change cohort without exposing review data',async () => {
+  const study = {...structuredClone(data),tiebreaker:true};
+  const row = study.reports[0].rows[0];
+  row.second = 'no';
+  const cohorts = new Set();
+  for (const third of [null,'missing','unknown','yes','no']) {
+    row.third = third;
+    cohorts.add((await snapshot(study,pair,'Third vote')).cohort);
+  }
+  assert.equal(cohorts.size,5);
+  const annotation = {id:'review-a',revision:4,status:'draft',updated:null};
+  study.annotation = {...annotation,private:'never share'};
+  const saved = await snapshot(study,pair,'Draft');
+  assert.deepEqual(saved.annotation,annotation);
+  assert.doesNotMatch(JSON.stringify(saved),/"third"|never share/);
+  assert.ok(!cohorts.has(saved.cohort));
+  for (const change of [{revision:5},{id:'review-b'}]) {
+    const changed = {...study,annotation:{...annotation,...change}};
+    assert.notEqual((await snapshot(changed,pair,'Other')).cohort,saved.cohort);
+  }
+});
+
+test('browser history distinguishes complete reviews from pilots and pending labels',async () => {
+  const complete = {...pair,paired:2,counts:{unresolved:0}};
+  assert.equal((await snapshot(data,complete,'Complete')).status,'final');
+  for (const [study,comparison] of [
+    [{...data,reviewers:1},complete],
+    [data,{...complete,paired:0}],
+    [data,{...complete,counts:{unresolved:1}}]
+  ]) assert.equal((await snapshot(study,comparison,'Draft')).status,'draft');
+});
+
 test('missing verdicts are visible but never counted as a classification error',() => {
   const grouped = errorGroups([report,{...report,metric:'useful'}, {...report,humanOnly:true,metric:'truthful'}]);
   assert.equal(grouped.length,4);

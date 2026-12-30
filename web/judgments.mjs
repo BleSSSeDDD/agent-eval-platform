@@ -147,12 +147,12 @@ function result(item,check,first,second,arbiter) {
   // Agreement and arbitration must refer to the same decision, including useful.
   const read = votes => label(check.field,field => votes.get(item.key)?.get(field) ?? 'missing');
   const a = read(first), b = second ? read(second) : null;
-  let human = a, resolved = false;
+  let human = a, resolved = false, third = null;
   if (second && a !== b) {
     if ([a,b].includes('missing')) human = 'missing';
     else if ([a,b].includes('unknown')) human = 'unknown';
     else {
-      const third = arbiter && read(arbiter);
+      third = arbiter ? read(arbiter) : 'missing';
       resolved = known(third);
       human = resolved ? third : 'disputed';
     }
@@ -161,7 +161,7 @@ function result(item,check,first,second,arbiter) {
   return {
     key:item.key, group:item.group, category:item.category ?? item.track,
     field:check.field, decision:check.decision, status,
-    resolved, first:a, second:b, human
+    resolved, first:a, second:b, third, human
   };
 }
 

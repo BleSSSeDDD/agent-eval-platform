@@ -4,6 +4,10 @@ In **Studio → Review queue → Assignments**, choose a judged run, two reviewe
 
 For blind review, give three people separate [team accounts](studio.md#projects-and-access) with only the reviewer role in this project. They see their own cards and votes. The API blocks reports, traces, other ballots and comparison history. Check the guidance and evidence for clues before assigning work. Local aliases are for practice because everyone has admin access.
 
+Each vote or reassignment creates a revision. **Review version** opens a read-only snapshot. **Refresh votes** keeps the selected judges. Existing votes from before versioning form revision 0. An assignment is **Final** when both reviewers finish and every Yes/No dispute has a decisive vote. An arbiter’s **Unsure** keeps the dispute open.
+
+Giving a reviewer report access or removing them interrupts their assignments. Restoring the role does not reopen those ballots. In **Assignments**, choose a replacement for outstanding cards. The replacement cannot see earlier votes. A new arbiter can reconsider abstentions. Role tracking starts at upgrade. The service notices account file changes on the next request.
+
 ## Offline review
 
 In **Review queue → Independent review**, enter the acceptance rule and download one kit. Each download shuffles the cases and generates a new key.
@@ -22,7 +26,9 @@ Coverage counts scored answers among definite human labels. Rates use shared ver
 
 **Error analysis** breaks down missed and false approvals by judge, criterion and optional case `category` (defaults to the match type). Use Export JSON for a portable report with per-card results.
 
-**History** groups comparisons by votes and paired cases. Saving shares a summary in the project database (SQLite or PostgreSQL). It includes judge identifiers and aggregate metrics. Keep titles free of private data. Editors can delete their own entries, admins any entry. Viewers have read access.
+**History** groups comparisons by votes and paired cases. Use **Copy link** to share a saved summary with project members. Organizers can reopen the exact review revision. A comparison stays **Draft** for pilots, unresolved labels, incomplete assignments or no paired verdicts. **Final** describes completion, not judge quality. **Legacy** marks older summaries without a recorded status.
+
+The project database stores judge identifiers and aggregate metrics. Keep titles free of private data. Editors can delete their own entries, admins any entry. Viewers have read access. Deleting a comparison retires its link.
 
 The static demo and standalone file save in the browser. To share an older browser save from the same app, open **Previous browser saves**, select the entry and choose **Copy to project**. The original stays on the device.
 

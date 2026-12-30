@@ -64,7 +64,7 @@ function compareRow(row,base,candidate) {
   else if (left === null || right === null) change = 'unscored';
   else if (left === right) change = 'unchanged';
   else change = correct(after) ? 'fixed' : 'regressed';
-  return {key,group,category:row.category,human,left,right,before,after,change};
+  return {key,group,category:row.category,human,third:row.third,left,right,before,after,change};
 }
 
 function rates(rows,field) {
