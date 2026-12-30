@@ -2,7 +2,7 @@ import {assess,parseFile} from './judgments.mjs';
 import {compareJudges,linkJudge,versionName} from './judge-compare.mjs';
 import {comparisonTable,comparedRows} from './judge-view.mjs';
 import {html,percent} from './ui.mjs';
-import {connect,fetchApi,projectScope} from './access.mjs';
+import {connect,fetchApi,projectSession} from './access.mjs';
 import {historyView} from './judge-history.mjs';
 import {errorGroups,errorTable} from './error-analysis.mjs';
 
@@ -108,7 +108,7 @@ function openView(name) {
   $('download').hidden = name === 'history';
   $('versions').textContent = comparison && name !== 'history' ? 'Review summary' : 'Compare versions';
   if (name === 'history') {
-    openHistory(study,comparison,assignment ? projectScope() : 'browser');
+    openHistory(study,comparison,projectSession());
   }
   if (name !== 'errors' && drill) clearDrill();
 }
@@ -484,14 +484,18 @@ async function start() {
     load(assess(first,...ballots),first,next);
     return;
   }
-  if (code === null || location.protocol === 'file:' || demo) {
+  if (location.protocol === 'file:' || demo) {
     example();
     return;
   }
   main.inert = true;
   try {
-    if (!/^[\w.-]{1,96}$/.test(code)) throw Error('Invalid assignment link.');
     if (!await connect(main)) return;
+    if (code === null) {
+      example();
+      return;
+    }
+    if (!/^[\w.-]{1,96}$/.test(code)) throw Error('Invalid assignment link.');
     const {organizer,first,second,third} = await request('assignments/'+code+'/validation');
     assignment = code;
     $('upload').hidden = true;

@@ -1,8 +1,8 @@
 import {html, message} from './ui.mjs';
-import {canEdit, connect, fetchApi} from './access.mjs';
+import {canEdit, connect, fetchApi, projectSession} from './access.mjs';
 
 const demo = document.documentElement.hasAttribute('data-demo');
-const sections = demo ? [
+let sections = demo ? [
   ['Explore', [['analytics','Analytics'],['traces','Traces'],['assignments','Review assignments']]]
 ] : [
   ['Build', [['jobs','Runs & jobs'],['evaluators','Evaluators'],['experiments','Experiments']]],
@@ -53,10 +53,14 @@ async function route() {
   active?.abort();
   const controller = active = new AbortController();
   const {signal} = controller;
+  const blind = projectSession()?.role === 'reviewer';
+  if (blind && !/^#(?:assignments|workspace)(?:\?|$)/.test(location.hash)) {
+    history.replaceState(null,'','#assignments');
+  }
   const [id, raw] = (location.hash.slice(1) || (demo ? 'analytics' : 'jobs')).split('?');
   const params = new URLSearchParams(raw);
   const title = pages.get(id);
-  const section = id === 'assignments' && !demo ? 'review' : id;
+  const section = id === 'assignments' && !demo && !blind ? 'review' : id;
   document.title = (title || 'Unknown page') + ' · Agent Eval';
   nav.innerHTML = html`${sections.map(([group,items]) => html`<section><h2>${group}</h2>
     ${items.map(([page,text]) => html`<a href="#${page}" aria-current="${page === section ? 'page' : 'false'}">${text}</a>`)}
@@ -73,6 +77,10 @@ async function route() {
     if (!title) throw Error('This page does not exist.');
     const [page,config] = await Promise.all([import('./' + id + '.mjs'), api('config')]);
     if (signal.aborted) return;
+    if (!demo && config.role !== projectSession().role) {
+      location.reload();
+      return;
+    }
     if (!canEdit(config.role) && ['experiments','evaluators','jobs'].includes(id)) {
       root.classList.add('read-only');
       root.addEventListener('submit', event => {
@@ -102,6 +110,11 @@ async function route() {
   }
 }
 if (await connect(main)) {
+  if (projectSession()?.role === 'reviewer') {
+    sections = [['Review', [['assignments','My assignments'],['workspace','Workspace']]]];
+    document.querySelector('.topbar .nav').remove();
+    document.querySelector('.brand').href = '#assignments';
+  }
   window.addEventListener('hashchange',route);
   route();
 }

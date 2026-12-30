@@ -141,3 +141,66 @@ def test_link_another_project_run_with_no_file_upload(tmp_path, monkeypatch):
         assert report["comparison"]["base"]["coverage"]["rate"] == 1
         assert report["comparison"]["deltas"]["tpr"]["delta"] == 1
         assert len(report["errorAnalysis"]["groups"]) == 4
+
+        page.locator('[data-view="history"]').click()
+        page.locator("#save-name").fill("Version check")
+        with page.expect_response(
+            lambda r: (
+                r.url.endswith("/api/judge-history") and r.request.method == "POST"
+            )
+        ) as stored:
+            page.locator("#store").click()
+        assert stored.value.status == 201, stored.value.text()
+        receipt = stored.value.json()
+        body = stored.value.request.post_data_json
+        assert not {"rows", "author", "id", "saved", "scope"}.intersection(body)
+        assert all(
+            word not in json.dumps(body) for word in ("secret-", "12 items", "B001")
+        )
+        expect(page.locator("#saved table")).to_have_count(1)
+        page.locator("#store").click()
+        expect(page.locator("#history-message")).to_contain_text("already saved")
+        other = page.context.browser.new_page()
+        try:
+            other.goto(page.url.split("#")[0])
+            other.locator('[data-view="history"]').click()
+            expect(other.locator("#saved")).to_contain_text("Version check")
+            other.locator('[data-history="view"]').click()
+            expect(other.locator("#past")).to_contain_text(second)
+            other.once("dialog", lambda d: d.accept())
+            other.locator('[data-history="delete"]').click()
+            expect(other.locator("#saved")).to_contain_text("No comparisons saved")
+        finally:
+            other.close()
+        assert request.get("/api/judge-history").json()["items"] == []
+
+        # An upgrade must not publish the organizer's private browser history.
+        page.locator("#legacy-history").click()
+        expect(page.locator("#saved")).to_contain_text("No earlier comparisons")
+        page.evaluate(
+            """entry => new Promise((resolve, reject) => {
+              const db = indexedDB.open('agent-eval-judge-history');
+              db.onsuccess = () => {
+                const tx = db.result.transaction('comparisons', 'readwrite');
+                tx.objectStore('comparisons').add(entry);
+                tx.oncomplete = () => { db.result.close(); resolve(); };
+                tx.onabort = () => reject(tx.error);
+              };
+            })""",
+            {**body, **receipt, "scope": "browser"},
+        )
+        page.reload()
+        page.locator('[data-view="history"]').click()
+        expect(page.locator("#saved")).to_contain_text("No comparisons saved")
+        page.locator("#legacy-history").click()
+        page.locator('[data-history="view"]').click()
+        page.once("dialog", lambda d: d.dismiss())
+        page.locator('[data-history="copy"]').click()
+        assert request.get("/api/judge-history").json()["items"] == []
+        page.once("dialog", lambda d: d.accept())
+        page.locator('[data-history="copy"]').click()
+        expect(page.locator("#history-message")).to_contain_text("Copied to Default")
+        expect(page.locator("#saved")).to_contain_text("Version check")
+        assert (
+            request.get("/api/judge-history").json()["items"][0]["id"] == receipt["id"]
+        )

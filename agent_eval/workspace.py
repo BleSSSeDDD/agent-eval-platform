@@ -17,7 +17,15 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import SecretStr, StringConstraints
 
-from . import assignments, evaluators, experiments, job_store, quality, review
+from . import (
+    assignments,
+    evaluators,
+    experiments,
+    job_store,
+    judge_history,
+    quality,
+    review,
+)
 from .models import Model
 from .store import ROOT, Store
 
@@ -149,6 +157,7 @@ def _prepare(store):
     experiments.init(store)
     review.init(store)
     assignments.init(store)
+    judge_history.init(store)
     quality.init(store)
     job_store.init(store)
     return store
@@ -278,6 +287,8 @@ _ACTIONS = {
     "/api/review/{key}/{case_id}/publish": ("Published label", "Run"),
     # Do not publish the identity or activity of individual blind reviewers.
     "/api/assignments": ("Created blind assignment", "Assignment"),
+    "/api/judge-history": ("Saved judge comparison", "Comparison"),
+    "/api/judge-history/{key}": ("Deleted judge comparison", "Comparison"),
     "/api/jobs": ("Started job", "Job"),
     "/api/jobs/{key}/cancel": ("Requested cancellation", "Job"),
     "/api/jobs/{key}/retry": ("Retried job", "Job"),
@@ -322,6 +333,15 @@ def authorize(request: Request):
     name, store = workspace.projects[key]
     state.store = request.app.state.store if key == "default" else store
     state.project = {"id": key, "name": name, "role": state.role}
+    # Default deny, even for GET and read-only POSTs. New reporting routes
+    # must never implicitly give a reviewer the answer key or a score proxy.
+    if state.role == "reviewer":
+        if endpoint not in request.app.state.reviewer_endpoints:
+            raise HTTPException(
+                403, "Blind reviewers can only access their assignments."
+            )
+        yield
+        return
     if endpoint in {members, assign, remove} and state.role != "admin":
         raise HTTPException(403, "Project admin access required.")
     if endpoint in {assignments.validation, assignments.judge} and state.role not in {
@@ -338,11 +358,7 @@ def authorize(request: Request):
     ):
         raise HTTPException(403, "Only project reviewers can open a personal ballot.")
     write = request.method != "GET" and endpoint is not quality.check_policy
-    own_review = state.role == "reviewer" and endpoint in {
-        review.review,
-        assignments.vote,
-    }
-    if write and state.role not in {"editor", "admin"} and not own_review:
+    if write and state.role not in {"editor", "admin"}:
         raise HTTPException(403, "This action is unavailable for your project role.")
     yield
     path = request.scope["route"].path

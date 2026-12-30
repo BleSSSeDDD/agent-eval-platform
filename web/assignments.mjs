@@ -136,8 +136,8 @@ async function list(root, context) {
     </div>
     <div class="stack">
       ${config.exercise ? html`<div class="row"><p class="muted">Try a reviewer or settle a dispute. Votes stay in this tab.</p>
-        <button class="btn" data-reset>Reset exercise</button></div>` : team ? '' : html`<p class="muted">Use local aliases only with trusted reviewers.
-        Anyone here can vote under any alias and open the answer key.</p>`}
+        <button class="btn" data-reset>Reset exercise</button></div>` : team ? '' : html`<p class="muted"><strong>Local practice.</strong>
+        Anyone here can use another alias or inspect results. For blind review use team accounts or the offline form.</p>`}
       ${organizer && !config.exercise ? newAssignment(judged,selected,data) : ''}
       ${assignments.length ? html`<div class="panel">
         ${assignments.map(a => organizer ? campaign(a,team,byId.get(a.run_id),config.project?.id) : personal(a))}

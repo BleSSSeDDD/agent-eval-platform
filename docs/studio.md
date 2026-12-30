@@ -43,7 +43,7 @@ For named accounts, create a private `.local/users.json` outside `web/`. Replace
 {"owner":"alice","users":{"alice":"<owner-token>","bob":"<reviewer-token>"}}
 ```
 
-Start with `docker compose -f compose.yml -f compose.team.yml up --build` or set `EVAL_USERS_FILE` before starting Uvicorn. Sign in as the owner and grant project roles in **Workspace**. Viewers can read and export data. Reviewers can vote. Editors can run evaluations and publish labels. Admins can manage membership. The owner creates projects. Sessions expire after 12 hours or a restart.
+Start with `docker compose -f compose.yml -f compose.team.yml up --build` or set `EVAL_USERS_FILE` before starting Uvicorn. Sign in as the owner and grant project roles in **Workspace**. Viewers can read and export data. Reviewers can only open their own assignments and vote. Editors can run evaluations and publish labels. Admins can manage membership. The owner creates projects. Sessions expire after 12 hours or a restart.
 
 API clients use the session cookie from `POST /api/workspace/login` and the `X-Eval-Project` header for non-default projects. Back up the entire SQLite state directory or all PostgreSQL project schemas.
 

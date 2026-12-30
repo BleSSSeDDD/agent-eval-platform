@@ -281,7 +281,7 @@ def test_team_authorization_blinding_and_revocation(tmp_path, monkeypatch):
         api.put(url, json={"vote": "yes"}).raise_for_status()
         login("Bob")
         assert api.get(queue).json()["cards"][0]["vote"] is None
-        assert "Ann" not in api.get("/api/workspace/activity?limit=1").text
+        assert api.get("/api/workspace/activity?limit=1").status_code == 403
         api.put(url, json={"vote": "no"}).raise_for_status()
         login("Kim")
         assert api.get(queue).json()["total"] == 1

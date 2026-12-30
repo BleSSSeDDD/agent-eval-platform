@@ -45,9 +45,11 @@
         <label>Comparison name<input id="save-name" maxlength="160" autocomplete="off"></label>
         <button class="btn primary" id="store">Save comparison</button>
       </form>
-      <p class="muted footnote">Saves comparison details and statistics in this browser, without individual votes or answers.</p>
+      <div class="row"><p class="muted footnote" id="history-location"></p>
+        <button id="legacy-history" class="btn" hidden>Previous browser saves</button></div>
       <p role="status" id="history-message"></p>
       <div id="saved"></div>
+      <button id="older" class="btn" hidden>Load older comparisons</button>
       <div id="past" hidden></div>
     </section>
     <div id="analysis-view">

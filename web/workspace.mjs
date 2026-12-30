@@ -6,7 +6,7 @@ export async function mount(root, {api, html, notify, signal, config}) {
   const {project, role, user} = config;
   const manage = user && role === 'admin';
   const [account, activity, people] = await Promise.all([
-    api('workspace'), api('workspace/activity'), manage ? api('workspace/members') : null
+    api('workspace'), role === 'reviewer' ? null : api('workspace/activity'), manage ? api('workspace/members') : null
   ]);
   if (signal.aborted) return;
   const projects = account.projects;
@@ -33,10 +33,10 @@ export async function mount(root, {api, html, notify, signal, config}) {
       </form>` : ''}
     </section>
     ${manage ? html`<section class="panel padded stack" aria-label="Members"></section>` : ''}
-    <section class="panel padded stack" aria-label="Recent activity">
+    ${activity ? html`<section class="panel padded stack" aria-label="Recent activity">
       <div class="row"><h2>Recent activity</h2><button class="btn" data-refresh>Refresh</button></div>
       <div id="events"></div>
-    </section>
+    </section>` : html`<a href="#assignments">Open my assignments</a>`}
   </div>`;
   function events(rows) {
     $('#events').innerHTML = rows.length ? html`<div class="scroll"><table>
@@ -63,8 +63,10 @@ export async function mount(root, {api, html, notify, signal, config}) {
     const rows = await api('workspace/activity');
     if (!signal.aborted) events(rows);
   }
-  events(activity);
-  $('[data-refresh]').onclick = e => run(e.currentTarget, refresh);
+  if (activity) {
+    events(activity);
+    $('[data-refresh]').onclick = e => run(e.currentTarget, refresh);
+  }
   if (user) $('[data-logout]').onclick = e => run(e.currentTarget, signOut);
   for (const button of root.querySelectorAll('.project-item:not(:disabled)')) {
     button.onclick = () => switchProject(button.dataset.id);
@@ -85,7 +87,7 @@ export async function mount(root, {api, html, notify, signal, config}) {
     const panel = $('[aria-label=Members]');
     const available = users.filter(name => !members.some(row => row.user === name));
     panel.innerHTML = html`<h2>Members of ${project.name}</h2>
-      <p class="muted">Viewers inspect results. Reviewers can also vote and comment. Editors run experiments and publish labels. Admins manage members.</p>
+      <p class="muted">Reviewers see only their own assignments. Viewers inspect reports. Editors run experiments and publish labels. Admins manage members.</p>
       <div class="stack">${members.map(row => {
         const fixed = row.user === user || row.owner;
         return html`<div class="member-row" data-user="${row.user}">

@@ -2,7 +2,7 @@
 
 In **Studio → Review queue → Assignments**, choose a judged run, two reviewers and an arbiter. The arbiter sees only Yes/No disagreements. Votes are final. Organizers see progress and can open **Compare with judge** once both reviewers have started. Check completion before drawing conclusions.
 
-Team assignments require three accounts with the reviewer role. Local aliases rely on trust. The queue hides verdicts, but existing report permissions still apply. Use the offline form for reviewers who should have no access to reports.
+For blind review, give three people separate [team accounts](studio.md#projects-and-access) with only the reviewer role in this project. They see their own cards and votes. The API blocks reports, traces, other ballots and comparison history. Check the guidance and evidence for clues before assigning work. Local aliases are for practice because everyone has admin access.
 
 ## Offline review
 
@@ -20,7 +20,11 @@ Score the same recordings with each judge. Open **Compare versions** and select 
 
 Coverage counts scored answers among definite human labels. Rates use shared verdicts only. Changes have 95% paired bootstrap intervals over input groups when estimable. The warning below 20 groups per class is a heuristic.
 
-**Error analysis** breaks down missed and false approvals by judge, criterion and optional case `category` (defaults to the match type). **History** saves named summaries in this browser. Each series uses the same votes and paired cases. Use Export JSON for a portable report with per-card results.
+**Error analysis** breaks down missed and false approvals by judge, criterion and optional case `category` (defaults to the match type). Use Export JSON for a portable report with per-card results.
+
+**History** groups comparisons by votes and paired cases. Saving shares a summary in the project database (SQLite or PostgreSQL). It includes judge identifiers and aggregate metrics. Keep titles free of private data. Editors can delete their own entries, admins any entry. Viewers have read access.
+
+The static demo and standalone file save in the browser. To share an older browser save from the same app, open **Previous browser saves**, select the entry and choose **Copy to project**. The original stays on the device.
 
 ## NIR v13
 

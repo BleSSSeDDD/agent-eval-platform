@@ -15,6 +15,7 @@ from . import (
     evaluators,
     experiments,
     jobs,
+    judge_history,
     quality,
     review,
     traces,
@@ -43,6 +44,9 @@ async def lifespan(app: FastAPI):
     workspace.check_private_paths()
     app.state.store = Store()
     app.state.workspace = workspace.Workspace(app.state.store)
+    app.state.reviewer_endpoints = frozenset(
+        (config, assignments.listing, assignments.queue, assignments.vote)
+    )
     app.state.jobs = jobs.Engine()
     try:
         yield
@@ -96,6 +100,12 @@ async def invalid(request: Request, exc: ValueError):
 
 @app.get("/api/config")
 def config(request: Request):
+    if request.state.role == "reviewer":
+        return {
+            "user": request.state.user,
+            "role": request.state.role,
+            "project": request.state.project,
+        }
     error = None
     try:
         available = runners()
@@ -273,6 +283,7 @@ app.include_router(jobs.router)
 app.include_router(quality.router)
 app.include_router(review.router)
 app.include_router(assignments.router)
+app.include_router(judge_history.router)
 app.include_router(traces.router)
 app.include_router(analytics.router)
 app.include_router(experiments.router)

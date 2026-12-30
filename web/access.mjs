@@ -30,8 +30,9 @@ function projectLinks(id) {
 
 export const canEdit = role => !role || role === 'admin' || role === 'editor';
 
-export function projectScope() {
-  return JSON.stringify([account.user ?? null,current.id]);
+export function projectSession() {
+  if (!current) return null;
+  return {user:account.user,team:account.team,...current};
 }
 
 export async function fetchApi(path, options = {}) {
@@ -154,11 +155,15 @@ export async function connect(main) {
       return false;
     }
     sessionStorage.setItem(selection, current.id);
+    if (current.role === 'reviewer' && main.id !== 'workspace') {
+      location.replace('./studio.html?project='+encodeURIComponent(current.id)+'#assignments');
+      return false;
+    }
     if (current.id !== 'default') projectLinks(current.id);
     document.querySelector('#environment').innerHTML = html`
       <a class="project" href="./studio.html#workspace" title="${current.name} · Manage projects">
         <span class="status">${current.name}</span>${account.team ? html`<span class="user">· ${account.user}</span>` : ''}
-      </a><a href="./docs">API docs ↗</a>`;
+      </a>${current.role === 'reviewer' ? '' : html`<a href="./docs">API docs ↗</a>`}`;
     // A cached document can still contain the last user's project.
     window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
     return true;

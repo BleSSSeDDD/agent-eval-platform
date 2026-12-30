@@ -242,7 +242,14 @@ def test_access_matrix_covers_every_api_method(team, role):
         config = api.get("/api/config").json()
         assert config["user"] == "alex" and config["role"] == role
         for method, path in routes():
-            if path.startswith(MEMBERS):
+            if role == "reviewer":
+                allowed = (method, path) in {
+                    ("get", "/api/config"),
+                    ("get", "/api/assignments"),
+                    ("get", "/api/assignments/missing/queue"),
+                    ("put", "/api/assignments/missing/votes/missing"),
+                }
+            elif path.startswith(MEMBERS):
                 allowed = role == "admin"
             elif path == PROJECTS:
                 allowed = False
@@ -268,10 +275,12 @@ def test_access_matrix_covers_every_api_method(team, role):
             )
 
         check = {"run_id": key, "policy": POLICY}
-        assert api.post("/api/quality/check", json=check).status_code == 200
+        assert api.post("/api/quality/check", json=check).status_code == (
+            403 if role == "reviewer" else 200
+        )
         assert api.put(decision, json={**vote, "reviewer": "owner"}).status_code == 403
         assert api.put(decision, json=vote).status_code == (
-            403 if role == "viewer" else 200
+            403 if role in {"viewer", "reviewer"} else 200
         )
         publication = {"correct": 2, "incorrect": 0, "previous": None}
         can_write = role in {"editor", "admin"}

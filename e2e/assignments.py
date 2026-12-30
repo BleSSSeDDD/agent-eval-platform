@@ -202,4 +202,26 @@ def test_project_reviewer_has_only_personal_queue(monkeypatch, tmp_path):
             vote(page, "Correct")
         assert request.value.post_data_json == {"vote": "yes"}
         expect(page.locator("main")).to_contain_text("1 / 3 saved")
+        for path, target in (
+            ("/", "runs"),
+            ("/validation.html", "assignment=hidden"),
+            ("/studio.html", "traces"),
+        ):
+            page.goto(f"{path}?project={project}#{target}")
+            expect(page.get_by_role("heading", name="My assignments")).to_be_visible()
+            expect(page.locator("#sections a")).to_have_text(
+                ["My assignments", "Workspace"]
+            )
+            assert page.url.endswith("#assignments")
+        page.locator('#sections [href="#workspace"]').click()
+        expect(page.locator("[data-logout]")).to_be_visible()
+        expect(page.locator("#events")).to_have_count(0)
         assert not any("/api/runs" in r or "reviewer=" in r for r in requests)
+        assert not any(
+            "/api/workspace/activity" in r or "/api/judge-history" in r
+            for r in requests
+        )
+        config = api.get("/api/config", headers=headers).json()
+        assert set(config) == {"user", "project", "role"}
+        for endpoint in ("runs", "workspace/activity", "judge-history", "datasets"):
+            assert api.get("/api/" + endpoint, headers=headers).status == 403
